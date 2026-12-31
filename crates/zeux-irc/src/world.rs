@@ -1336,7 +1336,7 @@ impl World {
             })
             .collect();
         members.sort_by_cached_key(|m| m.name.to_lowercase());
-        Some(Event::Members { account: self.id.clone(), room: r.id.clone(), members, groups: vec![] })
+        Some(Event::Members { account: self.id.clone(), room: r.id.clone(), members, groups: vec![], many: Default::default() })
     }
 }
 

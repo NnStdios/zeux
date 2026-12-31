@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use zeux_discord::people;
 use zeux_plugin::web::Page;
-use zeux_plugin::{Event, MemberInfo};
+use zeux_plugin::{Event, MemberCount, MemberInfo};
 
 use super::{Account, LIST, LISTED, far, path_of};
 
@@ -23,7 +23,7 @@ pub(super) struct Beside {
     /// Then it should have come.
     listed_at: Option<Instant>,
     /// What was said last.
-    said: Option<(String, Vec<MemberInfo>)>,
+    said: Option<(String, Vec<MemberInfo>, MemberCount)>,
     /// The page had any list at all.
     any: Arc<AtomicBool>,
     /// It was looked for in this page.
@@ -55,12 +55,12 @@ impl Account {
     pub(super) fn say_members(&mut self) {
         self.members.say_at = None;
         let (Some(st), Some(room)) = (&self.st, &self.open) else { return };
-        let members = st.members(room);
-        if self.members.said.as_ref().is_some_and(|s| s.0 == *room && s.1 == members) {
+        let (members, many) = (st.members(room), st.member_count(room));
+        if self.members.said.as_ref().is_some_and(|s| s.0 == *room && s.1 == members && s.2 == many) {
             return;
         }
-        self.members.said = Some((room.clone(), members.clone()));
-        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: self.key_of(room), members, groups: st.mention_groups(room) });
+        self.members.said = Some((room.clone(), members.clone(), many));
+        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: self.key_of(room), members, groups: st.mention_groups(room), many });
     }
 
     /// Something in a member list changed, which may be another one than is on screen.

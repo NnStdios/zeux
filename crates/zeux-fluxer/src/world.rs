@@ -1172,7 +1172,7 @@ impl World {
         members.sort_by_cached_key(|m| (matches!(m.presence.as_str(), "offline" | ""), m.name.to_lowercase()));
         members.dedup_by(|a, b| a.id == b.id);
         members.truncate(PEOPLE);
-        Some(Event::Members { account: self.id.clone(), room: c.id.to_string(), members, groups })
+        Some(Event::Members { account: self.id.clone(), room: c.id.to_string(), members, groups, many: Default::default() })
     }
 
     fn stopped_typing(&mut self, channel: Id, user: Id) {

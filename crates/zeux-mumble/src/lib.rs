@@ -2287,7 +2287,7 @@ async fn session(
 /// with the channel they're in.
 fn send_members(ctx: &Ctx, key: u32, w: &World) {
     let Some(ch) = w.open else { return };
-    ctx.send(Event::Members { account: ctx.id.clone(), room: format!("{key}/{ch}"), members: w.members(key, ch), groups: vec![] });
+    ctx.send(Event::Members { account: ctx.id.clone(), room: format!("{key}/{ch}"), members: w.members(key, ch), groups: vec![], many: Default::default() });
 }
 
 fn send_timeline(ctx: &Ctx, key: u32, w: &World, ch: u32) {

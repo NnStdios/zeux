@@ -1287,6 +1287,9 @@ fn an_account_from_its_sign_in_to_its_end() {
     let there = |z: &mut Zeux, n: usize| z.wait(|e| matches!(e, Event::Members { room, members, .. } if room == GENERAL && members.len() == n).then_some(()));
     p.event("GUILD_MEMBER_LIST_UPDATE", list("100", 0, 100));
     there(&mut z, 99);
+    // (how many there are is known from the first piece on)
+    p.event("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id": "100", "id": "everyone", "member_count": 30001, "online_count": 1001, "groups": [{"id": "online", "count": 1001}], "ops": []}));
+    z.wait(|e| matches!(e, Event::Members { room, members, many, .. } if room == GENERAL && members.len() == 99 && (many.all, many.online) == (30001, 1001)).then_some(()));
     // a large one comes piece by piece, as it's scrolled; another server's is none of its business
     p.event("GUILD_MEMBER_LIST_UPDATE", list("900", 0, 5));
     send(&z, AccountCommand::MoreMembers { room: GENERAL.into(), have: 99 });

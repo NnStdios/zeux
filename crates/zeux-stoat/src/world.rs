@@ -1000,7 +1000,7 @@ impl World {
         }
         members.sort_by_cached_key(|m| (matches!(m.presence.as_str(), "offline" | ""), m.name.to_lowercase()));
         members.truncate(PEOPLE);
-        let e = Event::Members { account: self.id.clone(), room: c.id.clone(), members, groups };
+        let e = Event::Members { account: self.id.clone(), room: c.id.clone(), members, groups, many: Default::default() };
         if let Some((s, _)) = &want {
             self.whole.insert(s.clone());
         }

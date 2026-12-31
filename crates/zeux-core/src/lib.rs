@@ -764,6 +764,15 @@ pub struct MemberInfo {
     pub may_ban: bool,
 }
 
+/// How many people a room has, as its server says (0: it doesn't): the list may come in pieces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemberCount {
+    pub all: u32,
+    /// Those of them that are online.
+    pub online: u32,
+}
+
 /// Who else `@` reaches in a room, beside its people: the whole room (Matrix `@room`), everyone
 /// or everyone online (Discord `@everyone`, `@here`), or a role (Discord). Only those the
 /// account may notify there.
@@ -869,8 +878,16 @@ pub enum Event {
     /// The newest messages of an open room, oldest first, replacing what was there.
     /// `at_start`: there is nothing older.
     Timeline { account: String, room: String, messages: Vec<MessageInfo>, at_start: bool },
-    /// A room's people, and who else `@` reaches there (`groups`).
-    Members { account: String, room: String, members: Vec<MemberInfo>, groups: Vec<GroupMention> },
+    /// A room's people, and who else `@` reaches there (`groups`). `many`: how many there are, if
+    /// `members` are only the first of them.
+    Members {
+        account: String,
+        room: String,
+        members: Vec<MemberInfo>,
+        groups: Vec<GroupMention>,
+        #[serde(default)]
+        many: MemberCount,
+    },
     /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
     /// of them load (`loading`: some are still on the way).
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },

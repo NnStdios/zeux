@@ -10,7 +10,7 @@ use crate::people::{self, Line, Op};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use zeux_core::{ChannelInfo, ChannelKind, DmInfo, FriendInfo, MediaInfo, MediaKind, MemberInfo, MessageInfo, MsgKind, OrderItem, ReactionInfo, ServerInfo, VoiceUserInfo};
+use zeux_core::{ChannelInfo, ChannelKind, DmInfo, FriendInfo, MediaInfo, MediaKind, MemberCount, MemberInfo, MessageInfo, MsgKind, OrderItem, ReactionInfo, ServerInfo, VoiceUserInfo};
 
 pub const CDN: &str = "https://cdn.discordapp.com";
 /// The Discord epoch (2015-01-01), in Unix milliseconds.
@@ -2189,6 +2189,11 @@ impl State {
                         self.lists.apply(&key, op);
                     }
                 }
+                if d.get("groups").is_some_and(Value::is_array) {
+                    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0) as u32;
+                    let groups: Vec<_> = arr(d, "groups").iter().map(|g| (id_of(g, "id"), num(g, "count"))).collect();
+                    self.lists.counted(&key, &groups, num(d, "online_count"), num(d, "member_count"));
+                }
                 ch.members = Some(key);
             }
             _ => {}
@@ -2233,6 +2238,11 @@ impl State {
         let (g, c) = self.chan(channel)?;
         let c = c.parent.as_ref().filter(|_| c.is_thread()).and_then(|p| g.channels.iter().find(|x| x.id == *p)).unwrap_or(c);
         self.lists.of(g, c)
+    }
+
+    /// How many people a server's channel has, of which `members` are those that came.
+    pub fn member_count(&self, channel: &str) -> MemberCount {
+        self.list_beside(channel).map(|key| self.lists.count(&key)).unwrap_or_default()
     }
 
     /// The member list beside a guild channel; a DM's people.

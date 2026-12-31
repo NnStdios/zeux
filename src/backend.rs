@@ -61,6 +61,8 @@ struct Net {
     news_asked: HashMap<(String, String), u64>,
     news_wanted: Vec<(String, String)>,
     members: HashMap<(String, String), Vec<Member>>,
+    /// how many each of those rooms has (more than came, where they come in pieces)
+    member_counts: HashMap<(String, String), i32>,
     /// Who else `@` reaches in each room (`core::GroupMention`), from its members' event.
     groups: HashMap<(String, String), Vec<core::GroupMention>>,
     e2ee: HashMap<String, core::E2eeStatus>,
@@ -1669,6 +1671,7 @@ pub fn start(app: &mut App) {
             news_asked: HashMap::new(),
             news_wanted: vec![],
             members: HashMap::new(),
+            member_counts: HashMap::new(),
             groups: HashMap::new(),
             e2ee: HashMap::new(),
             open: None,
@@ -2689,9 +2692,9 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     look_here(app, ui);
                 }
             }
-            Event::Members { account, room, members, groups } => {
+            Event::Members { account, room, members, groups, many } => {
                 with_net(|n| n.groups.insert((account.clone(), room.clone()), groups));
-                members_in(app, ui, &account, &room, members)
+                members_in(app, ui, &account, &room, members, many)
             }
             Event::Pins { account, room, messages, loading } => {
                 if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) && !st(ui).get_pins_edits() && !st(ui).get_pins_saved() {
@@ -6613,19 +6616,27 @@ fn same_message(a: &Message, b: &Message) -> bool {
 fn member_group(m: &core::MemberInfo) -> usize {
     match (m.admin, m.presence.as_str()) {
         (true, _) => 0,
-        (_, "online" | "idle") => 1,
+        (_, "online" | "idle" | "dnd") => 1,
         (_, "") => 2,
         _ => 3,
     }
 }
 
-fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut members: Vec<core::MemberInfo>) {
+fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut members: Vec<core::MemberInfo>, many: core::MemberCount) {
     members.sort_by_key(member_group);
     let protocol = with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten().unwrap_or("matrix");
     let mut counts = [0usize; 4];
     for m in &members {
         counts[member_group(m)] += 1;
     }
+    // how many there are, where only the first of them came (Discord sends the rest as the list
+    // is scrolled): as its server says
+    if many.online > 0 {
+        let (all, online) = (many.all as usize, many.online as usize);
+        counts[1] = counts[1].max(online.saturating_sub(counts[0]));
+        counts[3] = counts[3].max(all.saturating_sub(online));
+    }
+    let total = members.len().max(many.all as usize) as i32;
     let mut last = usize::MAX;
     let v: Vec<Member> = members
         .iter()
@@ -6661,10 +6672,17 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
             }
         })
         .collect();
-    let was = with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone())).flatten();
+    let was = with_net(|n| {
+        n.member_counts.insert((account.to_string(), room.to_string()), total);
+        n.members.insert((account.to_string(), room.to_string()), v.clone())
+    })
+    .flatten();
     let here = room_key(app).is_some_and(|k| k.0 == account && k.1 == room);
     // the same list again (a busy server says it often): what shows it is as it was
-    let shown = !here || app.ws == 0 || app.profiles[0].workspaces[app.ws].servers[app.server].members == v;
+    let shown = !here || app.ws == 0 || {
+        let sd = &app.profiles[0].workspaces[app.ws].servers[app.server];
+        sd.members == v && sd.member_count == total
+    };
     if shown && was.as_ref() == Some(&v) {
         return;
     }
@@ -6678,7 +6696,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
     }
     let (ws, sv) = (app.ws, app.server);
     let sd = &mut app.profiles[0].workspaces[ws].servers[sv];
-    sd.member_count = v.len() as i32;
+    sd.member_count = total;
     sd.members = v;
     st(ui).set_member_count(sd.member_count);
     crate::features::refresh_members(app, ui);
@@ -6700,8 +6718,8 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     let room = room_key(app).unwrap_or_default();
     let sd = &mut app.profiles[0].workspaces[ws].servers[sv];
     // members: the room's own (Matrix), else what the server had
-    if let Some(m) = with_net(|n| n.members.get(&room).cloned()).flatten() {
-        sd.member_count = m.len() as i32;
+    if let Some((m, many)) = with_net(|n| Some((n.members.get(&room)?.clone(), n.member_counts.get(&room).copied()))).flatten() {
+        sd.member_count = many.unwrap_or(m.len() as i32);
         sd.members = m;
         s.set_member_count(sd.member_count);
         crate::features::refresh_members(app, ui);

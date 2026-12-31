@@ -1914,13 +1914,14 @@ impl Account {
             }
         }
         v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+        let many = zeux_core::MemberCount { all: v.len() as u32, online: 0 };
         v.truncate(500);
         // `@room`, for those its power levels let notify the whole room
         let mut groups = Vec::new();
         if levels.user_can_trigger_room_notification(&self.me) {
             groups.push(zeux_core::GroupMention { name: "room".into(), about: "Notifies everyone in the room".into() });
         }
-        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect(), groups });
+        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect(), groups, many });
     }
 
     /// Some clients (Commet among them) accept a DM invite without adding the room to

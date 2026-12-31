@@ -6,7 +6,7 @@
 
 use crate::model::{Chan, Guild, VIEW_CHANNEL};
 use std::collections::HashMap;
-use zeux_core::MemberInfo;
+use zeux_core::{MemberCount, MemberInfo};
 
 /// A server, and which of its lists: "everyone", or a number made of who may see the channel.
 pub type Key = (String, String);
@@ -29,6 +29,8 @@ struct List {
     lines: Vec<Option<Line>>,
     /// When a stretch of it last came.
     came: u64,
+    /// How many are in all of it.
+    many: MemberCount,
 }
 
 #[derive(Default)]
@@ -94,6 +96,28 @@ impl Lists {
             }
             _ => {}
         }
+    }
+
+    /// How many are in a list, as its event says: its groups with how many each has (the roles
+    /// shown apart, then who's online and, on a small server, offline), and what the server has.
+    pub fn counted(&mut self, key: &Key, groups: &[(String, u32)], online: u32, server: u32) {
+        let Some(list) = self.all.get_mut(key) else { return };
+        let sum: u32 = groups.iter().map(|g| g.1).sum();
+        let offline = groups.iter().find(|g| g.0 == "offline").map(|g| g.1);
+        list.many = match offline {
+            // all of them are in the list
+            Some(n) => MemberCount { all: sum, online: sum - n },
+            // a large server: the ones offline aren't listed, and only of the list everyone is in
+            // it is known how many those are
+            None => {
+                let online = if groups.is_empty() { online } else { sum };
+                MemberCount { all: if key.1 == "everyone" { server.max(online) } else { online }, online }
+            }
+        };
+    }
+
+    pub fn count(&self, key: &Key) -> MemberCount {
+        self.all.get(key).map(|l| l.many).unwrap_or_default()
     }
 
     /// Which list is beside a channel: its own, or, should Discord name it another way, the one of its
@@ -211,6 +235,25 @@ mod tests {
         l.apply(&k, Op::Sync { from: usize::MAX, to: 0, lines: vec![who(1)] });
         l.apply(&k, Op::Delete(77));
         assert_eq!(ids(&l, &k), [1]);
+    }
+
+    #[test]
+    fn how_many_there_are() {
+        let (mut l, k, own) = (Lists::default(), key("1", "everyone"), key("1", "77"));
+        let groups = |g: &[(&str, u32)]| g.iter().map(|g| (g.0.to_string(), g.1)).collect::<Vec<_>>();
+        for k in [&k, &own] {
+            l.apply(k, Op::Sync { from: 0, to: 99, lines: vec![Line::Group, who(1)] });
+        }
+        let count = |l: &Lists, k: &Key| (l.count(k).all, l.count(k).online);
+        // a small server's has everybody, role by role
+        l.counted(&k, &groups(&[("500", 2), ("online", 30), ("offline", 68)]), 32, 100);
+        assert_eq!(count(&l, &k), (100, 32));
+        // a large one's doesn't have those offline
+        l.counted(&k, &groups(&[("500", 20), ("online", 980)]), 1000, 30000);
+        assert_eq!(count(&l, &k), (30000, 1000));
+        // of a channel few may see, only those online are known
+        l.counted(&own, &groups(&[("online", 7)]), 1000, 30000);
+        assert_eq!((count(&l, &own), count(&l, &key("2", "everyone"))), ((7, 7), (0, 0)));
     }
 
     #[test]
