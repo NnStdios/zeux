@@ -3754,6 +3754,9 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_finger_grabs(i_slint_core::window::finger_grabs);
+    s.on_finger_bounces(i_slint_core::window::finger_bounces);
+    // (the window was made before that was there to be called)
+    i_slint_core::window::finger_bounces(s.get_soft_ends() > 0.0);
     s.on_copy_selected(|| with_app(|app, ui| copy_selected(app, ui)));
     s.on_copy_messages(|| with_app(|app, ui| copy_messages(app, ui)));
     s.on_let_go_messages(|| with_app(|_, ui| let_go_messages(ui)));

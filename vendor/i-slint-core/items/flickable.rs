@@ -1535,7 +1535,12 @@ fn effective_bounce(flick: Pin<&Flickable>, geo: &LogicalRect, dimension: Dimens
         Dimension::X => flick.content_width() > geo.width_length(),
         Dimension::Y => flick.content_height() > geo.height_length(),
     };
-    if has_overflow { flick.bounce() } else { AutoBool::Off }
+    // Zeux: a finger's scroll past the end bounces if the app says so (crate::window)
+    let bounce = match flick.bounce() {
+        AutoBool::Auto if crate::window::finger_bouncing() => AutoBool::On,
+        b => b,
+    };
+    if has_overflow { bounce } else { AutoBool::Off }
 }
 
 /// Make sure that the point is within the bounds

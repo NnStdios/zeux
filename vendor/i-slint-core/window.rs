@@ -745,6 +745,7 @@ crate::thread_local! {
     static LAST_TAP: RefCell<Option<LastTap>> = const { RefCell::new(None) };
     /// What the finger pressed keeps it until it is lifted.
     static GRABBED: Cell<bool> = const { Cell::new(false) };
+    static BOUNCES: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Zeux: called by what a finger pressed: it keeps the finger until it's lifted, nothing round
@@ -755,6 +756,16 @@ pub fn finger_grabs() {
 
 pub(crate) fn finger_grabbed() -> bool {
     GRABBED.get()
+}
+
+/// Zeux: whether a list a finger drags past its end stretches and springs back (`AutoBool::Auto`,
+/// which is iOS's way only).
+pub fn finger_bounces(on: bool) {
+    BOUNCES.set(on);
+}
+
+pub(crate) fn finger_bouncing() -> bool {
+    BOUNCES.get()
 }
 
 /// Zeux: a click on a text that can be selected, not on a link in it.

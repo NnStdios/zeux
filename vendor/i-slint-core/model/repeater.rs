@@ -156,6 +156,9 @@ pub struct RepeaterLayoutState {
     /// The content_y value from the previous layout pass.
     /// It is used to detect if we are scrolling up or down
     pub previous_content_y: Coord,
+    /// Zeux: the content_y of the bottom end as of the previous layout pass, if the content was
+    /// longer than the ListView.
+    pub lowest_content_y: Option<Coord>,
     /// The y position of the item at `offset`.
     pub anchor_y: Coord,
     /// The y position of the item at `offset` in the viewport, from the previous layout pass.
@@ -319,6 +322,16 @@ fn update_visible_instances(
     }
 
     let mut content_y_value = props.content_y_get().get();
+    // Zeux: a finger's pull past an end (crate::window::finger_bounces), and the spring back from
+    // it: the rows are laid out as at that end, and the whole of them stays that much further.
+    // Past the ends as they were: when the rows or the view changed, they aren't a pull.
+    let mut pulled = match state.lowest_content_y {
+        Some(lowest) if crate::window::finger_bouncing() => {
+            content_y_value - content_y_value.max(lowest).min(0 as Coord)
+        }
+        _ => 0 as Coord,
+    };
+    content_y_value -= pulled;
     if !props.content_y_has_binding() {
         content_y_value = content_y_value.min(0 as Coord);
     }
@@ -481,7 +494,9 @@ fn update_visible_instances(
             }
             changed |= ops.ensure_updated(i, idx);
             let top = y;
+            y += pulled;
             content_width_value = content_width_value.max(ops.listview_layout(i, &mut y));
+            y -= pulled;
             if target_row == Some(idx) {
                 target_span = Some((top, y));
             }
@@ -497,7 +512,9 @@ fn update_visible_instances(
             ops.splice(i, 0, 1);
             changed |= ops.ensure_updated(i, idx);
             let top = y;
+            y += pulled;
             content_width_value = content_width_value.max(ops.listview_layout(i, &mut y));
+            y -= pulled;
             if target_row == Some(idx) {
                 target_span = Some((top, y));
             }
@@ -525,6 +542,14 @@ fn update_visible_instances(
             continue;
         }
 
+        // Zeux: there are more rows that way than was known: it isn't the end.
+        if pulled > 0 as Coord && new_offset > 0
+            || pulled < 0 as Coord && (idx < row_count || y > listview_height + 1 as Coord)
+        {
+            pulled = 0 as Coord;
+            continue;
+        }
+
         // Clean up instances that are not shown.
         if new_offset != state.offset {
             let remove_count = new_offset - state.offset;
@@ -545,17 +570,21 @@ fn update_visible_instances(
         state.anchor_y = state.cached_item_height * state.offset as Coord;
         props.content_height_set(LogicalLength::new(state.cached_item_height * row_count as Coord));
         props.content_width_set(LogicalLength::new(content_width_value));
+        let content_height = state.cached_item_height * row_count as Coord;
+        state.lowest_content_y = (props.computes_content_height()
+            && content_height > listview_height + 1 as Coord)
+            .then_some(listview_height - content_height);
         let new_content_y = -state.anchor_y + new_offset_y;
         // Important: Use get_internal here, the content_y may have a binding on it (especially
         // a physical animation).
         // We must not yet trigger a re-evaluation of that binding, as we have already updated the
         // content_width and content_height, but the content_y is not yet consistent.
         // So the physics animations limit value may be inconsistent.
-        if new_content_y != props.content_y_get_internal().get() {
+        if new_content_y + pulled != props.content_y_get_internal().get() {
             // If a physics animation is ongoing (e.g. due to a flick), we should not interrupt it.
             // The physics animation implements intercept_set, and is therefore not interrupted by
             // a call to set() - so it's okay to just use a normal set here.
-            props.content_y_set(LogicalLength::new(new_content_y));
+            props.content_y_set(LogicalLength::new(new_content_y + pulled));
         }
         state.previous_content_y = new_content_y;
         state.previous_offset_y = new_offset_y;

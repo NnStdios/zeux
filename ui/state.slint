@@ -1640,6 +1640,8 @@ export global AppState {
     in-out property <bool> copy-bar;
     // what the finger pressed keeps it until it's lifted: nothing scrolls, no menu comes
     callback finger-grabs();
+    // whether a list a finger drags past its end stretches (Soft ends)
+    callback finger-bounces(bool);
     callback copy-selected();
     in-out property <bool> android;
     // the window has no smallest size (a phone's, or a test's)

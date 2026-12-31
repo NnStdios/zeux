@@ -138,6 +138,9 @@ export component AppWindow inherits Window {
     // the pages of a phone: how far they are slid
     property <length> slid: Theme.phone ? -AppState.phone-page * root.width : 0px;
     animate slid { duration: Theme.phone ? Theme.anim * 1.4 : 0ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    // lists stretch under a finger as they do under the wheel
+    property <bool> soft: AppState.soft-ends > 0;
+    changed soft => { AppState.finger-bounces(self.soft); }
     // (each page as wide as the window: the chat, a page and the members to its very edges, the
     // lists with a gap round them)
     property <length> gap: root.full != "" ? 0px : Theme.island-gap;
