@@ -832,11 +832,11 @@ export component AppWindow inherits Window {
         }
         if AppState.show-stream-picker && AppState.demo: StreamPicker {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-stream-picker && !AppState.demo: SharePicker {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-settings: Scrim {
             dismiss => { AppState.show-settings = false; }
@@ -858,14 +858,14 @@ export component AppWindow inherits Window {
         }
         if AppState.show-add-account: AddAccountModal {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-account: Scrim {
             dismiss => { AppState.account-action("close", ""); }
         }
         if AppState.show-account: AccountDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-upload: Scrim {
             dismiss => { AppState.show-upload = false; }
@@ -874,14 +874,14 @@ export component AppWindow inherits Window {
             parent-w: parent.width;
             parent-h: parent.height;
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-new-chat: Scrim {
             dismiss => { AppState.show-new-chat = false; }
         }
         if AppState.show-new-chat: NewChatDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         // (under the small dialog: what can't be undone asks there)
         if AppState.show-room: Scrim {
@@ -890,14 +890,14 @@ export component AppWindow inherits Window {
         if AppState.show-room: RoomDialog {
             max-h: parent.height - 80px;
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-new-room: Scrim {
             dismiss => { AppState.show-new-room = false; }
         }
         if AppState.show-new-room: NewRoomDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-new-poll: Scrim {
             dismiss => { AppState.show-new-poll = false; }
@@ -905,7 +905,7 @@ export component AppWindow inherits Window {
         if AppState.show-new-poll: NewPollDialog {
             max-h: parent.height - 80px;
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-text-edit: Scrim {
             dismiss => { AppState.leave-text-edit(); }
@@ -914,21 +914,21 @@ export component AppWindow inherits Window {
             width: min(720px, parent.width - (Theme.phone ? 16px : 80px));
             height: min(560px, parent.height - 80px);
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-update: Scrim {
             dismiss => { AppState.show-update = false; }
         }
         if AppState.show-update: UpdateDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-prompt: Scrim {
             dismiss => { AppState.show-prompt = false; }
         }
         if AppState.show-prompt: PromptDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.show-keys: Scrim {
             dismiss => { AppState.show-keys = false; }
@@ -937,7 +937,7 @@ export component AppWindow inherits Window {
             width: min(620px, parent.width - (Theme.phone ? 16px : 40px));
             max-h: parent.height - 80px;
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: Theme.mid-y(self.height, parent.height);
         }
         if AppState.switcher-dialog: Scrim {
             dismiss => { AppState.show-switcher = false; }
@@ -948,7 +948,7 @@ export component AppWindow inherits Window {
         // its top stays put while the search makes the list shorter
         if AppState.show-forward: ForwardDialog {
             x: (parent.width - self.width) / 2;
-            y: max(24px, (parent.height - 760px) / 2);
+            y: max(Theme.safe-top + 8px, max(24px, (parent.height - 760px) / 2));
         }
         if AppState.switcher-dialog: QuickSwitcher {
             x: (parent.width - self.width) / 2;
@@ -962,7 +962,7 @@ export component AppWindow inherits Window {
             // a little off the pointer, so a click where it opened lands beside the menu and
             // closes it; it opens the other way when it doesn't fit
             x: AppState.user-menu-x + 1px + self.width + 8px <= parent.width ? AppState.user-menu-x + 1px : max(8px, AppState.user-menu-x - self.width - 1px);
-            y: AppState.user-menu-y + 1px + self.height + 8px <= parent.height ? AppState.user-menu-y + 1px : max(8px, AppState.user-menu-y - self.height - 1px);
+            y: Theme.drop-y(AppState.user-menu-y + 1px, AppState.user-menu-y - 1px, self.height, parent.height, false);
         }
         if AppState.show-user: Scrim {
             dismiss => { AppState.show-user = false; }
@@ -973,7 +973,7 @@ export component AppWindow inherits Window {
             init => { keys.focus(); }
             width: min(640px, parent.width - (Theme.phone ? 16px : 32px));
             x: (parent.width - self.width) / 2;
-            y: max(40px, (parent.height - self.height) / 2 - 20px);
+            y: max(Theme.safe-top + 8px, max(40px, (parent.height - self.height) / 2 - 20px));
         }
         // the chat's pinned messages, under the pin button
         if AppState.show-pins: Scrim {
@@ -1001,7 +1001,7 @@ export component AppWindow inherits Window {
         if AppState.react-for >= 0: EmojiPicker {
             react-to: AppState.react-for;
             x: max(8px, min(parent.width - self.width - 8px, AppState.react-x - self.width));
-            y: AppState.react-y + self.height + 8px <= parent.height ? AppState.react-y : max(8px, AppState.react-y - self.height - 46px);
+            y: Theme.drop-y(AppState.react-y, AppState.react-y - 46px, self.height, parent.height, false);
         }
         // the rail's hover label, beside the button
         if AppState.rail-tip != "" && !AppState.touch && !root.modal && !AppState.show-profile-menu: Rectangle {
@@ -1096,8 +1096,7 @@ export component AppWindow inherits Window {
             // right on it)
             x: AppState.ctx-menu-w > 0 ? max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x))
                 : AppState.ctx-menu-x + 1px + self.width + 8px <= parent.width ? AppState.ctx-menu-x + 1px : max(8px, AppState.ctx-menu-x - self.width - 1px);
-            y: AppState.ctx-menu-up ? max(8px, AppState.ctx-menu-y - self.height)
-                : AppState.ctx-menu-y + 1px + self.height + 8px <= parent.height ? AppState.ctx-menu-y + 1px : max(8px, AppState.ctx-menu-y - self.height - 1px);
+            y: Theme.drop-y(AppState.ctx-menu-y + 1px, AppState.ctx-menu-y - (AppState.ctx-menu-up ? 0px : 1px), self.height, parent.height, AppState.ctx-menu-up);
         }
         if root.player-over: PlayerView { }
         if AppState.ringing: RingCard {

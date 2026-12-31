@@ -123,6 +123,19 @@ export global Theme {
     in-out property <length> safe-bottom;
     // the room for a dialog, and how far one keeps from the window's sides
     out property <length> free-h: win-h - safe-top - safe-bottom;
+    // where a popover `h` high begins in a window `room` high, clear of a phone's status bar:
+    // from `under` down; if it doesn't fit there, up from `over`; if not there either, as low as
+    // it goes. `up`: upwards first
+    public pure function drop-y(under: length, over: length, h: length, room: length, up: bool) -> length {
+        let top = safe-top + 8px;
+        let below = under + h + 8px <= room;
+        let above = over - h >= top;
+        return above && (up || !below) ? over - h : below && under >= top ? under : max(top, min(under, room - h - 8px));
+    }
+    // and one in the middle of it
+    public pure function mid-y(h: length, room: length) -> length {
+        return max(safe-top + 8px, (room - h) / 2);
+    }
     in-out property <color> popup-border: #ffffff1a;
     in-out property <color> scrim: #00000073;
     // the blurred snapshot of the window, and its size in logical px
