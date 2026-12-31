@@ -1,13 +1,4 @@
 fn main() {
-    if std::env::var_os("CARGO_FEATURE_LIBRARIES").is_some() {
-        return;
-    }
-    if std::env::var_os("CARGO_FEATURE_LIVE").is_some() {
-        // SAFETY: nothing else runs in this program yet
-        unsafe { std::env::set_var("SLINT_LIVE_PREVIEW", "1") };
-    }
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
-    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compile failed");
     font();
     tachytome();
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {

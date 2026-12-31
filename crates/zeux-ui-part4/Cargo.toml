@@ -1,0 +1,17 @@
+[package]
+name = "zeux-ui-part4"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "A share of Zeux's interface as Rust (zeux-ui-base)"
+build = "../zeux-ui-base/part.rs"
+
+# (no tests in what Slint makes: `cargo test` would build all of it again to look for some)
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+zeux-ui-base = { path = "../zeux-ui-base" }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2"] }

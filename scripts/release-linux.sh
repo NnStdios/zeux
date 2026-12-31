@@ -18,16 +18,13 @@ if [ ! -f fonts/bundled/family.txt ] || [ "$(cat target/font-commit 2>/dev/null)
 fi
 
 # With fastrel, not release: with LTO and one codegen unit the app was killed at 12 GB after 43
-# minutes (Dec 30 2026); without them it takes about 11.4 GB, incremental builds more again.
+# minutes (Dec 30 2026).
 export CARGO_INCREMENTAL=0
 built=target/fastrel
-# The app last and alone: it's the one that needs the memory, and beside the plugins it needs more.
-# Everything else first, on every core (Cargo.toml, `libraries`). The same packages are named both
-# times: what's named decides how the libraries are built, and they'd be built again.
-build="cargo build --profile fastrel --locked -p zeux -p zeux-irc -p zeux-stoat -p zeux-fluxer -p zeux-discord-web"
-$build --features libraries --lib --bin zeux-irc --bin zeux-stoat --bin zeux-fluxer --bin zeux-discord-web
+# (all in one go: what's named together decides how the libraries are built, and in two goes they'd
+# be built twice)
+cargo build --profile fastrel --locked -p zeux -p zeux-irc -p zeux-stoat -p zeux-fluxer -p zeux-discord-web
 CARGO_TARGET_DIR="$PWD/target/web" cargo build --release --locked --manifest-path crates/zeux-web/Cargo.toml --bin zeux-web
-$build --bin zeux -j 1
 
 rm -rf dist && mkdir -p dist
 python3 -I scripts/package-linux.py "$built/zeux" themes dist/zeux-linux-x86_64.tar.gz fonts/bundled

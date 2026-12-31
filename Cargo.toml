@@ -44,6 +44,8 @@ write-fonts = { version = "0.50", features = ["read"] }
 regex = "1"
 # The backend (docs/PLAN.md §10): protocol-neutral core, Matrix and Mumble adapters.
 zeux-core = { path = "crates/zeux-core" }
+# ui/*.slint as Rust, shared out over several crates (crates/zeux-ui-base)
+zeux-ui-window = { path = "crates/zeux-ui-window" }
 zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
 # Runs a platform in a process of its own (src/platforms.rs).
@@ -132,11 +134,7 @@ demo = []
 # Rust they are turned into otherwise. A change to the Rust builds in seconds with 1-2 GB of memory,
 # one to a .slint file shows as soon as it's saved. Slower to start and to draw, and the program
 # needs this folder: never for a release. `cargo live` (.cargo/config.toml).
-live = ["slint/live-preview"]
-# An empty Zeux, for the scripts in scripts/: `cargo build --lib --features libraries` builds what
-# the app needs, exactly as it needs it, on every core. The app itself comes after that, alone: it
-# is the one that takes the memory.
-libraries = []
+live = ["zeux-ui-window/live"]
 
 # Parley (Slint's text layout) with one line changed, in vendor/parley/src/shape/mod.rs: a
 # cluster that asks for emoji (☠️, ❤️, 😀) tries the emoji font before the text fonts, so it is in
@@ -163,9 +161,6 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # moved (`cross_selection::ends`, `drag`). Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
 
-[build-dependencies]
-slint-build = "1.19.1"
-
 # Release: maksimalna brzina pokretanja i mali binary.
 [profile.release]
 opt-level = 3
@@ -182,7 +177,7 @@ opt-level = 2
 [profile.fastrel]
 inherits = "release"
 # "off", not false: false still runs ThinLTO across the crate's own codegen units, which
-# was most of a rebuild after a .slint change (the UI is ~38 MB of generated Rust)
+# was most of a rebuild after a .slint change
 lto = "off"
 codegen-units = 16
 incremental = true
@@ -198,3 +193,8 @@ opt-level = 1
 opt-level = 1
 [profile.fastrel.package.zeux-cloud]
 opt-level = 1
+# What turns ui/*.slint into Rust runs in the build, and what does that isn't optimised otherwise
+[profile.fastrel.package.i-slint-compiler]
+opt-level = 2
+[profile.fastrel.package.zeux-ui-base]
+opt-level = 3

@@ -6,10 +6,7 @@ $built = if ($Fast) { "fastrel" } else { "release" }
 # cargo prints progress on stderr: do not let PowerShell treat that as an error.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path $PSScriptRoot -Parent)
-# (what the app needs and the plugins first, on every core, then the app alone: it takes the memory)
-cargo build --profile $built --locked --features libraries --lib --bin zeux-irc --bin zeux-stoat --bin zeux-fluxer
-if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-cargo build --profile $built --locked -j 1
+cargo build --profile $built --locked
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 New-Item -ItemType Directory -Force dist\zeux-windows | Out-Null
 foreach ($f in "zeux.exe", "zeux_ui.dll", "zeux-irc.exe", "zeux-stoat.exe", "zeux-fluxer.exe") {

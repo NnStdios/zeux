@@ -1058,6 +1058,14 @@ Built and tested (`cargo test`, 319 tests), and seen on made-up Matrix servers u
 - ~~Vim in settings fields~~: done (Dec 25): Settings' search and the Cursor and Share code fields take vim's keys too, as the cursor test field did.
 - Cursor Smith import: shape per vim mode, look, glow and blinking 1:1; gliding and smear are translated into Neovide's model (time, trail, bounce, taper). Letter pop, torch and typewriter are skipped.
 
+### Round 39 (nn, Dec 31): build times
+Slint makes about 98 MB of Rust of `ui/`, which was all in one crate: 7-9 minutes and 13 GB for any change, and a release on GitHub took 44 (Linux) to 80 minutes (Windows).
+- ~~**`cargo live`**~~: Zeux reads `ui/*.slint` as it runs (Slint's live preview). A small change to the Rust builds in 6 s with 1.3 GB, one to a .slint file shows when it's saved.
+- ~~**The interface in six crates**~~ (`crates/zeux-ui-base`): a change to it takes about 3.5 minutes and 8 GB on nn's laptop, one to the rest 37 s and 2 GB.
+- ~~**Releases build on every core**~~: with the app in one crate they were built with one job, for its memory, and so were the hundreds of libraries under it.
+- **The window's crate is still a third of it**: `Glass` has an `opacity`, and Slint copies a component with one on its outermost element into what uses it, so every dialog and panel is in `AppWindow`. With the opacity on an element inside, they'd go to the parts. Each has to be looked at after.
+- **Libraries kept between releases on GitHub**: a release can only use what a build of `master` has kept, so that needs one.
+
 ## 12. Open questions
 - The final name and logo.
 - Does the UI stay in English with translations (Slint `@tr` + gettext), or is Serbian primary?

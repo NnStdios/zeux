@@ -1,0 +1,25 @@
+[package]
+name = "zeux-ui-window"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The windows of Zeux's interface as Rust, on top of its other shares (zeux-ui-base)"
+build = "../zeux-ui-base/part.rs"
+
+# (no tests in what Slint makes: `cargo test` would build all of it again to look for some)
+[lib]
+test = false
+doctest = false
+
+[features]
+# read ui/*.slint as the program runs (the app's `live`)
+live = ["zeux-ui-base/live"]
+
+[dependencies]
+zeux-ui-base = { path = "../zeux-ui-base" }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+zeux-ui-part1 = { path = "../zeux-ui-part1" }
+zeux-ui-part2 = { path = "../zeux-ui-part2" }
+zeux-ui-part3 = { path = "../zeux-ui-part3" }
+zeux-ui-part4 = { path = "../zeux-ui-part4" }

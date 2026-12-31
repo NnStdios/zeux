@@ -109,7 +109,7 @@ windowrulev2 = float, pin, nofocus, noinitialfocus, noborder, noshadow, title:^(
 
 ## Building
 
-You need [Rust](https://rustup.rs), a C compiler, git, and Python 3.10+ or [uv](https://docs.astral.sh/uv/) for the font. Have about 12 GB of memory free: compiling the interface takes that much.
+You need [Rust](https://rustup.rs), a C compiler, git, and Python 3.10+ or [uv](https://docs.astral.sh/uv/) for the font. Have about 8 GB of memory free: compiling the interface takes that much.
 
 ```sh
 git clone https://github.com/NnStdios/zeux

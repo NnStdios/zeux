@@ -5,8 +5,6 @@
 // (a phone has no window to drag, no second one and no files dropped on it: what does those is
 // left out of the wiring there, not out of every file)
 #![cfg_attr(target_os = "android", allow(dead_code))]
-// (only what it needs is built, not Zeux: Cargo.toml, `libraries`)
-#![cfg(not(feature = "libraries"))]
 
 #[cfg(target_os = "android")]
 mod android;
@@ -97,7 +95,8 @@ pub use launch::Launch;
 /// real accounts, for working on the UI without a network. Off in everyday builds.
 pub(crate) const DEMO: bool = cfg!(feature = "demo");
 
-slint::include_modules!();
+// ui/*.slint, as Rust
+pub use zeux_ui_window::*;
 
 /// The clipboard, and the window under Slint's: on Android stand-ins for them.
 #[cfg(target_os = "android")]

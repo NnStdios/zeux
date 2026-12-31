@@ -10,7 +10,7 @@ The rules for changes are in [AGENTS.md](../AGENTS.md), and the plan and the lis
 - `cargo run --profile fastrel --features demo` adds made-up profiles, chats and people (`src/mock.rs`), to work on the interface without an account.
 - `--features skia` uses the Skia renderer instead of OpenGL. Experimental.
 
-The app crate takes about 12 GB of memory to compile with `fastrel`, because Slint turns the interface into one very large piece of Rust. With `release` (LTO, one codegen unit) it takes more.
+Slint turns `ui/*.slint` into about 98 MB of Rust. In one crate that took the compiler 12 GB of memory, so `crates/zeux-ui-base` shares it out over six crates that build beside each other: its build script runs Slint once, `split.rs` there says what goes where. With `fastrel` a change to the interface needs about 8 GB in all, one to the rest of Zeux about 2 GB and no interface built. `split.rs` goes by the form of Slint's output: after raising Slint's version it may need a change, and the build stops with an error if so. `release` (LTO, one codegen unit) puts it all together again and takes much more memory.
 
 ## The font
 

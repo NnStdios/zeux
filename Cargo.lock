@@ -11048,7 +11048,6 @@ dependencies = [
  "serde",
  "serde_json",
  "slint",
- "slint-build",
  "toml",
  "windows 0.62.2",
  "windows-sys 0.59.0",
@@ -11061,6 +11060,7 @@ dependencies = [
  "zeux-mumble",
  "zeux-plugin",
  "zeux-stoat",
+ "zeux-ui-window",
  "zeux-voice",
 ]
 
@@ -11219,6 +11219,60 @@ dependencies = [
  "tokio-tungstenite",
  "toml",
  "zeux-plugin",
+]
+
+[[package]]
+name = "zeux-ui-base"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "slint",
+ "slint-build",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "zeux-ui-part1"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "zeux-ui-base",
+]
+
+[[package]]
+name = "zeux-ui-part2"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "zeux-ui-base",
+]
+
+[[package]]
+name = "zeux-ui-part3"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "zeux-ui-base",
+]
+
+[[package]]
+name = "zeux-ui-part4"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "zeux-ui-base",
+]
+
+[[package]]
+name = "zeux-ui-window"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "zeux-ui-base",
+ "zeux-ui-part1",
+ "zeux-ui-part2",
+ "zeux-ui-part3",
+ "zeux-ui-part4",
 ]
 
 [[package]]
