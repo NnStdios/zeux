@@ -10,6 +10,29 @@ pub fn allowed(url: &str) -> bool {
     ext || matches!(host, "cdn.discordapp.com" | "media.discordapp.net")
 }
 
+/// Where the GIFs come from that people send there (Tenor, Giphy, Klipy). Discord itself only passes
+/// on a still picture or a video of most of them, so Zeux gets the GIF, and nothing else, from there.
+pub fn gif_host(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("");
+    let giphy = host.strip_suffix(".giphy.com").is_some_and(|h| h == "i" || h.strip_prefix("media").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
+    giphy || matches!(host, "media.tenor.com" | "media1.tenor.com" | "media.tenor.co" | "c.tenor.com" | "static.klipy.com")
+}
+
+/// The GIF (or moving WebP) that is the same as a video of theirs: links to GIFs come with a video
+/// instead, which is smaller. Where that is known only: Klipy's have nothing to do with each other.
+pub fn gif_of(video: &str) -> Option<String> {
+    let url = video.split(['?', '#']).next().filter(|u| gif_host(u))?;
+    let (dir, file) = url.rsplit_once('/')?;
+    let name = file.strip_suffix(".mp4").or_else(|| file.strip_suffix(".webm"))?;
+    if url.contains(".giphy.com/") {
+        return Some(format!("{dir}/giphy.webp"));
+    }
+    // (Tenor: its id, then five letters that say in what form)
+    let id = dir.rsplit('/').next().filter(|d| d.is_ascii() && d.len() > 8 && url.contains(".tenor.co"))?;
+    Some(format!("https://media1.tenor.com/m/{}AAAAC/{name}.gif", &id[..id.len() - 5]))
+}
+
 /// Whether an attachment's address (they are signed, for a day or so) isn't good any more.
 pub fn expired(url: &str, now_ms: u64) -> bool {
     let until = url.split(['?', '&']).find_map(|p| p.strip_prefix("ex=")).and_then(|h| u64::from_str_radix(h, 16).ok());
@@ -44,6 +67,16 @@ mod tests {
         assert!(!allowed("https://images-ext-.discordapp.net/x"));
         assert!(!allowed("https://images-ext-1x.discordapp.net/x"));
         assert!(!allowed("https://images-ext-1.discordapp.net.evil.example/x"));
+    }
+
+    #[test]
+    fn gifs_of_others() {
+        assert!(gif_host("https://media.tenor.com/x/y.gif") && gif_host("https://media4.giphy.com/media/x/giphy.gif") && gif_host("https://static.klipy.com/ii/a.gif"));
+        assert!(!gif_host("https://tenor.com/view/x") && !gif_host("https://media.tenor.com.evil.example/x.gif") && !gif_host("https://mediax.giphy.com/a") && !gif_host("http://media.tenor.com/a"));
+        assert_eq!(gif_of("https://media.tenor.com/xt7EN1zO8C4AAAPo/hello.mp4").as_deref(), Some("https://media1.tenor.com/m/xt7EN1zO8C4AAAAC/hello.gif"));
+        assert_eq!(gif_of("https://media4.giphy.com/media/v1.abc/ID/giphy.mp4?cid=1").as_deref(), Some("https://media4.giphy.com/media/v1.abc/ID/giphy.webp"));
+        assert_eq!(gif_of("https://static.klipy.com/ii/a/b/c/d.mp4"), None);
+        assert_eq!(gif_of("https://example.com/a/b.mp4"), None);
     }
 
     #[test]

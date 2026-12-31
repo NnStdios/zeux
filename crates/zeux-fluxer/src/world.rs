@@ -1524,7 +1524,7 @@ impl World {
                 continue;
             }
             let site = e.pointer("/provider/name").and_then(Value::as_str).unwrap_or("");
-            let card = || Card { preview: LinkPreview { site: site.into(), title: of("title"), description: of("description"), image: None }, image: image.clone() };
+            let card = || Card { preview: LinkPreview { site: site.into(), title: of("title"), description: of("description"), image: None, ..Default::default() }, image: image.clone() };
             if !of("url").is_empty() {
                 found.push((of("url"), card()));
             }

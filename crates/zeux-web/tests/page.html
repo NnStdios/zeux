@@ -131,6 +131,18 @@ box.onscroll = () => { if (box.scrollTop < 100 && first && !busy && !lazy) load(
 const people = document.getElementById('list')
 people.onscroll = () => fetch(`/made-up/list/at/${Math.round(people.scrollTop)}`)
 
+// the GIFs: what is typed there is looked for a moment later
+addEventListener('keydown', e => {
+  if (!e.isTrusted) return
+  if (e.key === 'Escape') document.getElementById('gif-picker-tab-panel')?.remove()
+  if (!e.ctrlKey || e.key !== 'g') return
+  e.preventDefault()
+  const search = make('input', {})
+  let late
+  search.oninput = () => { clearTimeout(late); late = setTimeout(() => api(`/gifs/search?q=${encodeURIComponent(search.value)}&media_format=mp4`), 250) }
+  setTimeout(() => document.body.append(make('div', { id: 'gif-picker-tab-panel' }, search)), 150)
+})
+
 // read is what somebody looks at
 let acked = null
 function ack() {

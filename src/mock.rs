@@ -905,7 +905,7 @@ fn inb(protocol: &str, kind: &str, who: &str, context: &str, preview: &str, time
 
 // ---------------------------------------------------------------- misc catalogs
 pub fn gifs() -> Vec<GifItem> {
-    let g = |t: &str, a: u32, b: u32, c3: u32| GifItem { title: s(t), c1: c(a), c2: c(b), c3: c(c3), tall: false };
+    let g = |t: &str, a: u32, b: u32, c3: u32| GifItem { title: s(t), c1: c(a), c2: c(b), c3: c(c3), ..Default::default() };
     vec![
         g("party", 0xff5d8f, 0x7c3aed, 0xfde047),
         g("mind blown", 0x0ea5e9, 0x312e81, 0xf472b6),

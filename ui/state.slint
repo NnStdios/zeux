@@ -150,6 +150,7 @@ export struct Caps {
     voice-messages: bool,
     receipts: bool,
     polls: bool,
+    gifs: bool,           // GIFs can be looked for and sent
     calls: bool,          // a DM can be called
 }
 
@@ -235,6 +236,11 @@ export struct Embed {
     wide: bool,
     // of those, a video: a 16:9 picture (a dark one without a preview) that it plays in
     video: bool,
+    // a link to a picture or a GIF: only that, so large, and its frames when it moves
+    bare: bool,
+    image-w: length,
+    frames: [image],
+    frame-ms: int,
 }
 
 /// A room on a server's home page.
@@ -699,6 +705,12 @@ export struct GifItem {
     c2: color,
     c3: color,
     tall: bool,
+    // a found one (its address; "": made up, with only its colours), and its picture once it's there
+    url: string,
+    image: image,
+    ready: bool,
+    frames: [image],
+    frame-ms: int,
 }
 
 export struct SwitcherItem {
@@ -1021,6 +1033,9 @@ export global AppState {
     in-out property <int> font-count;
     in-out property <[string]> recent-emoji;
     in-out property <[GifItem]> gifs;
+    // they're being looked for, and why there are none
+    in property <bool> gif-busy;
+    in property <string> gif-error;
     in-out property <[SwitcherItem]> switcher-items;
     in-out property <int> switcher-index;
     in-out property <[StreamSource]> stream-sources;
@@ -1429,6 +1444,9 @@ export global AppState {
     callback go-home-overview();
     callback send-message(string);
     callback send-gif(int);
+    // (true: at once, not only when the typing stops)
+    callback gif-search(string, bool);
+    callback gif-closed();
     callback toggle-reaction(int, int);
     callback quick-react(int, string);
     callback reply(int);

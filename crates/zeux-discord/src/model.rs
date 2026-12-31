@@ -551,6 +551,43 @@ pub struct Embed {
     pub description: String,
     /// The picture through Discord's media proxy (`proxy_url`), and its size.
     pub image: Option<(String, u32, u32)>,
+    /// Where it moves, if it does, the likeliest first.
+    pub moves: Vec<String>,
+    /// The link is to a picture or a GIF, and nothing else.
+    pub bare: bool,
+}
+
+/// The addresses at which a card's picture moves: a GIF's of its own (Discord gives them as videos),
+/// or the picture as it is, not made smaller by Discord's proxy, which makes it stand still.
+fn moves_of(e: &Value) -> Vec<String> {
+    let gif = s(e, "type").as_deref() == Some("gifv");
+    let mut all: Vec<String> = e.pointer("/video/url").and_then(Value::as_str).filter(|_| gif).and_then(crate::cdn::gif_of).into_iter().collect();
+    for i in ["thumbnail", "image"].iter().filter_map(|k| e.get(*k)) {
+        let path = s(i, "url").unwrap_or_default().split(['?', '#']).next().unwrap_or("").to_lowercase();
+        let says = i.get("flags").and_then(Value::as_u64).unwrap_or(0) & 32 != 0;
+        if gif || says || path.ends_with(".gif") {
+            all.extend(s(i, "proxy_url").filter(|u| crate::cdn::allowed(u)));
+        }
+    }
+    all
+}
+
+/// The GIFs in Discord's answer to a search, each with where its picture may be had.
+pub fn gifs_of(v: &Value) -> Vec<(zeux_core::Gif, Vec<String>)> {
+    let list = v.as_array().or_else(|| v.get("gifs").and_then(Value::as_array));
+    let one = |g: &Value| {
+        let url = s(g, "url").filter(|u| u.starts_with("https://"))?;
+        let dim = |k| g.get(k).and_then(Value::as_u64).unwrap_or(0) as u32;
+        let from = |k| s(g, k).map(|u| if let Some(rest) = u.strip_prefix("//") { format!("https://{rest}") } else { u });
+        let still = |u: &String| !u.split(['?', '#']).next().is_some_and(|p| p.ends_with(".mp4") || p.ends_with(".webm"));
+        let mut all: Vec<String> = from("gif_src").into_iter().chain(from("src").filter(still)).collect();
+        all.extend(from("src").and_then(|u| crate::cdn::gif_of(&u)));
+        all.extend(from("preview").filter(still));
+        all.retain(|u| crate::cdn::allowed(u) || crate::cdn::gif_host(u));
+        all.dedup();
+        Some((zeux_core::Gif { url, title: clip(&s(g, "title").unwrap_or_default(), 80), width: dim("width"), height: dim("height") }, all))
+    };
+    list.map(|l| l.iter().filter_map(one).collect()).unwrap_or_default()
 }
 
 /// Past this many cards kept, the oldest go (all of them: the open chat's come back as its
@@ -585,6 +622,8 @@ pub fn embeds_of(m: &Value, links: &[String]) -> Vec<(String, Embed)> {
             site: clip(&site.unwrap_or_default(), 60),
             title: clip(&s(e, "title").unwrap_or_default(), 200),
             description: clip(&s(e, "description").unwrap_or_default(), 400),
+            bare: pic.is_some() && matches!(s(e, "type").as_deref(), Some("gifv" | "image")),
+            moves: if pic.is_some() { moves_of(e) } else { vec![] },
             image: pic,
         };
         if card.title.is_empty() && card.description.is_empty() && card.image.is_none() {
@@ -2971,6 +3010,43 @@ mod tests {
             {"title": "Bot", "description": "no url"}]}), &[]);
         assert_eq!(cards.len(), 1);
         assert_eq!((cards[0].1.site.as_str(), cards[0].1.image.is_none()), ("example.com", true));
+    }
+
+    #[test]
+    fn gifs_move() {
+        let pic = |url: &str, flags: u32| json!({"url": url, "proxy_url": format!("https://images-ext-1.discordapp.net/external/x/{}", url.replace("://", "/")), "width": 498, "height": 387, "flags": flags});
+        let of = |kind: &str, url: &str, thumbnail: Value, video: &str| {
+            let e = json!({"embeds": [{"type": kind, "url": url, "thumbnail": thumbnail, "video": {"url": video}}]});
+            embeds_of(&e, &[]).remove(0).1
+        };
+        // Tenor's own GIF first, then what Discord has of it
+        let c = of("gifv", "https://tenor.com/view/hello-gif-1", pic("https://media.tenor.com/xt7EN1zO8C4AAAAe/hello.png", 0), "https://media.tenor.com/xt7EN1zO8C4AAAPo/hello.mp4");
+        assert!(c.bare);
+        assert_eq!(c.moves, ["https://media1.tenor.com/m/xt7EN1zO8C4AAAAC/hello.gif", "https://images-ext-1.discordapp.net/external/x/https/media.tenor.com/xt7EN1zO8C4AAAAe/hello.png"]);
+        // Klipy's: only what Discord has
+        let c = of("gifv", "https://klipy.com/gifs/x", pic("https://static.klipy.com/ii/a/b.webp", 0), "https://static.klipy.com/ii/a/c.mp4");
+        assert_eq!((c.bare, c.moves), (true, vec!["https://images-ext-1.discordapp.net/external/x/https/static.klipy.com/ii/a/b.webp".to_string()]));
+        // a link to a picture: only one that may move
+        assert_eq!(of("image", "https://example.com/a.gif?x=1", pic("https://example.com/a.gif?x=1", 0), "").moves.len(), 1);
+        assert_eq!(of("image", "https://example.com/a.webp", pic("https://example.com/a.webp", 32), "").moves.len(), 1);
+        let c = of("image", "https://example.com/a.png", pic("https://example.com/a.png", 0), "");
+        assert!(c.bare && c.moves.is_empty());
+        // an article with a picture keeps its card
+        assert!(!of("article", "https://example.com/a", pic("https://example.com/a.png", 0), "").bare);
+    }
+
+    #[test]
+    fn gifs_found() {
+        let found = gifs_of(&json!([
+            {"id": "1", "title": "Hello", "url": "https://tenor.com/view/hello-gif-1", "src": "https://media.tenor.com/xt7EN1zO8C4AAAPo/hello.mp4", "gif_src": "https://media.tenor.com/xt7EN1zO8C4AAAAC/hello.gif", "width": 498, "height": 387, "preview": "https://media.tenor.com/xt7EN1zO8C4AAAAe/hello.png"},
+            {"id": "2", "url": "https://klipy.com/gifs/x", "src": "//static.klipy.com/ii/a/c.webp", "width": 100, "height": 100},
+            {"id": "3", "url": "https://example.com/x", "gif_src": "https://evil.example/x.gif"},
+            {"id": "4", "url": "javascript:x"}]));
+        let short: Vec<_> = found.iter().map(|(g, from)| (g.url.as_str(), g.width, from.len())).collect();
+        assert_eq!(short, [("https://tenor.com/view/hello-gif-1", 498, 3), ("https://klipy.com/gifs/x", 100, 1), ("https://example.com/x", 0, 0)]);
+        assert_eq!(found[1].1, ["https://static.klipy.com/ii/a/c.webp"]);
+        assert_eq!(gifs_of(&json!({"gifs": [{"url": "https://klipy.com/gifs/x"}]})).len(), 1);
+        assert!(gifs_of(&Value::Null).is_empty());
     }
 
     #[test]

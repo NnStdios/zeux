@@ -1470,6 +1470,7 @@ impl Account {
             | AccountCommand::Share { .. }
             | AccountCommand::Camera { .. }
             | AccountCommand::Cameras
+            | AccountCommand::Gifs { .. }
             | AccountCommand::See { .. }
             | AccountCommand::Ptt(_)
             | AccountCommand::VoiceConfig(_) => {}

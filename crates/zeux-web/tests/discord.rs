@@ -161,6 +161,12 @@ fn take(site: &Site, channel: &str, body: &str) -> (u16, Value) {
     (200, ours(channel, &sent(site.sent.fetch_add(1, SeqCst) + 1), &v))
 }
 
+/// A GIF of two frames, one pixel each: red, then blue.
+fn moving_gif() -> Vec<u8> {
+    let frame = |color: u8| [&[0x21, 0xf9, 4, 0, 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2][..], &[0x44 + color * 8, 1, 0]].concat();
+    [b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff".to_vec(), frame(0), frame(1), vec![0x3b]].concat()
+}
+
 /// One request, answered.
 fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
     let (mut all, mut buf) = (Vec::new(), [0u8; 8192]);
@@ -186,6 +192,13 @@ fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
     let _ = seen.send(Asked { host: host.into(), what, head, body: said.clone() });
     let html = include_str!("page.html").as_bytes().to_vec();
     let (status, kind, body) = match path.as_str() {
+        _ if host == "media1.tenor.com" => (200, "image/gif", moving_gif()),
+        p if p.contains("/gifs/search?q=nothing") => (200, "application/json", b"[]".to_vec()),
+        p if p.contains("/gifs/search?") => {
+            let found = json!([{"id": "1", "title": "Hello", "url": "https://tenor.com/view/hello-gif-1", "src": "https://media.tenor.com/xt7EN1zO8C4AAAPo/hello.mp4", "gif_src": "https://media1.tenor.com/m/xt7EN1zO8C4AAAAC/hello.gif", "width": 2, "height": 1, "preview": "x"},
+                {"id": "2", "title": "Elsewhere", "url": "https://klipy.com/gifs/x", "gif_src": "https://evil.example/x.gif"}]);
+            (200, "application/json", found.to_string().into_bytes())
+        }
         _ if host == "cdn.discordapp.com" => (200, "image/png", base64::engine::general_purpose::STANDARD.decode(DOT).unwrap()),
         "/made-up/signed-in" => {
             let since = Instant::now();
@@ -352,7 +365,7 @@ fn site() -> (Arc<Site>, Receiver<Asked>, Receiver<Peer>) {
                 }
                 let host = c.server_name().unwrap_or("(no name)").to_string();
                 let mut s = StreamOwned::new(c, s);
-                if !["discord.com", "gateway.discord.gg", "cdn.discordapp.com"].contains(&host.as_str()) {
+                if !["discord.com", "gateway.discord.gg", "cdn.discordapp.com", "media1.tenor.com"].contains(&host.as_str()) {
                     let mut b = [0u8; 600];
                     let n = s.read(&mut b).unwrap_or(0);
                     site.others.lock().unwrap().push(format!("{host}: {}", String::from_utf8_lossy(&b[..n])));
@@ -1042,6 +1055,33 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     assert!(body["content"] == "without it" && body["attachments"].is_null(), "{body}");
     last(z, &|m| !m.pending && m.id == sent(11));
     let _ = std::fs::remove_file(&file);
+
+    // GIFs: the page looks for them, and their pictures come from where they are
+    let gifs = |z: &mut Zeux, query: &str| {
+        send(z, AccountCommand::Gifs { room: GENERAL.into(), query: query.into() });
+        z.wait(|e| match e {
+            Event::Gifs { query: q, gifs, error, .. } if q == query => Some((gifs, error)),
+            _ => None,
+        })
+    };
+    let (found, error) = gifs(z, "hello there");
+    asked(seen, "GET /api/v9/gifs/search?q=hello%20there");
+    assert_eq!((found.iter().map(|g| (g.url.as_str(), g.title.as_str())).collect::<Vec<_>>(), error.as_str()), (vec![("https://tenor.com/view/hello-gif-1", "Hello"), ("https://klipy.com/gifs/x", "Elsewhere")], ""));
+    let frames = z.wait(|e| match e {
+        Event::GifPicture { url, animation, .. } => Some((url, animation.frames.len())),
+        _ => None,
+    });
+    assert_eq!(frames, ("https://tenor.com/view/hello-gif-1".into(), 2));
+    assert_eq!(gifs(z, "nothing"), (vec![], String::new()));
+    // one that somebody sent moves in the chat
+    let gif = json!({"type": "gifv", "url": "https://tenor.com/view/hello-gif-1", "thumbnail": {"url": "https://media.tenor.com/a.png", "proxy_url": "https://cdn.discordapp.com/a.png", "width": 1, "height": 1}, "video": {"url": "https://media.tenor.com/xt7EN1zO8C4AAAPo/hello.mp4"}});
+    let mut m = msg(GENERAL, "1260000000000099999", "https://tenor.com/view/hello-gif-1");
+    m["embeds"] = json!([gif]);
+    p.event("MESSAGE_CREATE", m);
+    last(z, &|m| m.id == "1260000000000099999");
+    send(z, AccountCommand::Preview { url: "https://tenor.com/view/hello-gif-1".into() });
+    z.wait(|e| matches!(e, Event::Preview { preview: Some(p), .. } if p.bare && p.animation.as_ref().is_some_and(|a| a.frames.len() == 2)).then_some(()));
+    p.event("MESSAGE_DELETE", json!({"id": "1260000000000099999", "channel_id": GENERAL, "guild_id": "100"}));
 
     // the pinned messages, asked for once
     for _ in 0..2 {

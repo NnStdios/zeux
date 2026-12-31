@@ -25,6 +25,7 @@ mod features;
 use zeux_core::fold;
 mod fontchain;
 mod forward;
+mod gifs;
 mod fonts;
 mod highlight;
 mod linkcheck;
@@ -747,6 +748,7 @@ pub(crate) fn set_chat_protocol(s: &AppState, protocol: SharedString) {
         voice_messages: c.voice_messages,
         receipts: c.receipts,
         polls: c.polls,
+        gifs: c.gifs,
         calls: c.dm_calls,
     });
     s.set_server_protocol(protocol);
@@ -3248,8 +3250,13 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_rec_play(|| voicemsg::play(&ui()));
     s.on_rec_seek(|f| voicemsg::seek(&ui(), f));
     s.on_rec_send(|| with_app(voicemsg::send));
+    s.on_gif_search(|query, now| gifs::search(&ui(), &query, now));
+    s.on_gif_closed(|| if !DEMO { gifs::forget(&ui()) });
     s.on_send_gif(|i| {
         with_app(|app, ui| {
+            if !DEMO {
+                return gifs::send(app, ui, i as usize);
+            }
             let Some(g) = app.gifs.get(i as usize).cloned() else { return };
             let key = format!("gif:{i}");
             if !app.images.contains_key(&key) {

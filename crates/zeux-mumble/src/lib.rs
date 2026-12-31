@@ -2264,6 +2264,7 @@ async fn session(
                     | AccountCommand::Share { .. }
                     | AccountCommand::Camera { .. }
                     | AccountCommand::Cameras
+                    | AccountCommand::Gifs { .. }
                     | AccountCommand::See { .. }
                     | AccountCommand::Logout
                     // (these stay in Zeux)

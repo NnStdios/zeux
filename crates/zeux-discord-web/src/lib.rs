@@ -56,6 +56,13 @@ const SIGN_IN_TITLE: &str = "Sign in to Discord for Zeux";
 const COMES: Duration = Duration::from_secs(8);
 /// A link card's picture, at most this wide or tall.
 const CARD_SIDE: u32 = 560;
+/// A GIF in the chat: its longer side at most, and how much its frames may take in memory.
+const GIF_SIDE: u32 = 360;
+const GIF_BUDGET: usize = 12 << 20;
+/// And one of those that were found: how many, how large, and how much memory.
+const GIFS: usize = 24;
+const TILE_SIDE: u32 = 180;
+const TILE_BUDGET: usize = 3 << 20;
 /// How long after a chat changed its last messages are saved, with whatever changed since.
 const SAVES: Duration = Duration::from_secs(20);
 /// A member list on screen follows what changes in it this often: a large server's changes many times
@@ -103,6 +110,7 @@ impl Connector for DiscordWeb {
             picks_screen: true,
             shares_sound: true,
             share_quality: true,
+            gifs: true,
             watches: true,
             camera: true,
             own_page: true,
@@ -497,6 +505,8 @@ struct Account {
     way: Arc<Way>,
     /// What's done for a call while a file is on its way up.
     aside: Option<(Job, Arc<Way>)>,
+    /// How often GIFs were looked for: the pictures of the last ones only are still wanted.
+    gifs: Arc<std::sync::atomic::AtomicU32>,
     /// What couldn't be sent, by the id of its copy in the chat.
     unsent: HashMap<String, Job>,
     /// Older messages of the open chat are wanted, once the page is free.
@@ -586,6 +596,23 @@ fn far() -> Instant {
     Instant::now() + Duration::from_secs(365 * 24 * 3600)
 }
 
+/// The first of these that is a moving picture; if none is, the first that is a picture at all.
+async fn moving(from: Vec<impl Future<Output = Result<Vec<u8>, String>>>, side: u32, budget: usize) -> Option<zeux_plugin::media::Animation> {
+    let mut still = None;
+    for get in from {
+        let Ok(bytes) = get.await else { continue };
+        let is = tokio::task::spawn_blocking(move || {
+            let moves = zeux_plugin::media::decode_animation_within(&bytes, side, budget).filter(|a| a.frames.len() > 1);
+            moves.or_else(|| Some(zeux_plugin::media::Animation { frames: vec![zeux_plugin::media::decode(&bytes, side).ok()?], delays: vec![0] }))
+        });
+        match is.await.unwrap_or(None) {
+            Some(a) if a.frames.len() > 1 => return Some(a),
+            a => still = still.or(a),
+        }
+    }
+    still
+}
+
 impl Account {
     fn new(ctx: Ctx, me: SavedUser) -> Account {
         let (chats, marked) = (kept::load(&ctx.dir), marked::load(&ctx.dir));
@@ -611,6 +638,7 @@ impl Account {
             doing: None,
             way: Arc::default(),
             aside: None,
+            gifs: Arc::default(),
             unsent: HashMap::new(),
             older: false,
             sought: None,
@@ -1218,24 +1246,84 @@ impl Account {
     /// A link's card: the text at once, its picture after it.
     fn send_card(&self, url: String) {
         let Some(card) = self.st.as_ref().and_then(|s| s.embeds.get(&url).cloned()) else { return };
-        let preview = zeux_plugin::LinkPreview { site: card.site.clone(), title: card.title.clone(), description: card.description.clone(), image: None };
+        let preview = zeux_plugin::LinkPreview { site: card.site.clone(), title: card.title.clone(), description: card.description.clone(), bare: card.bare, ..Default::default() };
         self.ctx.send(Event::Preview { account: self.ctx.id.clone(), url: url.clone(), preview: Some(preview.clone()) });
         let Some((proxy, w, h)) = card.image else { return };
         let (get, ctx) = (self.getter(cdn::thumbnail(&proxy, w, h, CARD_SIDE)), self.ctx.clone());
+        let moves: Vec<_> = card.moves.into_iter().map(|u| self.gif_getter(u)).collect();
         tokio::spawn(async move {
-            let Ok(bytes) = get.await else { return };
-            let image = tokio::task::spawn_blocking(move || zeux_plugin::media::decode(&bytes, CARD_SIDE).ok()).await.unwrap_or(None);
-            if image.is_some() {
-                ctx.send(Event::Preview { account: ctx.id.clone(), url, preview: Some(zeux_plugin::LinkPreview { image, ..preview }) });
+            let mut preview = preview;
+            if let Ok(bytes) = get.await {
+                preview.image = tokio::task::spawn_blocking(move || zeux_plugin::media::decode(&bytes, CARD_SIDE).ok()).await.unwrap_or(None);
+                if preview.image.is_some() {
+                    ctx.send(Event::Preview { account: ctx.id.clone(), url: url.clone(), preview: Some(preview.clone()) });
+                }
+            }
+            if let Some(a) = moving(moves, GIF_SIDE, GIF_BUDGET).await.filter(|a| a.frames.len() > 1) {
+                preview.image = preview.image.or_else(|| a.frames.first().cloned());
+                preview.animation = Some(a);
+                ctx.send(Event::Preview { account: ctx.id.clone(), url, preview: Some(preview) });
             }
         });
     }
 
+    /// The user looks for a GIF to send: the page's own search does it.
+    fn find_gifs(&mut self, room: &str, query: String) {
+        let room = Self::channel_of(room);
+        self.gifs.fetch_add(1, Relaxed);
+        self.jobs.retain(|j| !matches!(j.what, What::Gifs { .. }));
+        match self.st.as_ref().filter(|_| self.ready).and_then(|st| path_of(st, &room)) {
+            Some(path) => self.add(Job::new(room, path, What::Gifs { query })),
+            None => self.no_gifs(query, "Discord isn't connected yet".into()),
+        }
+    }
+
+    fn no_gifs(&self, query: String, error: String) {
+        self.ctx.send(Event::Gifs { account: self.ctx.id.clone(), query, gifs: vec![], error });
+    }
+
+    /// They were found. Their pictures come after them, until something else is looked for.
+    fn show_gifs(&self, query: String, v: &Value) {
+        if self.jobs.iter().any(|j| matches!(j.what, What::Gifs { .. })) {
+            // (something else is looked for already)
+            return;
+        }
+        let mut found = model::gifs_of(v);
+        found.truncate(GIFS);
+        self.ctx.send(Event::Gifs { account: self.ctx.id.clone(), query, gifs: found.iter().map(|(g, _)| g.clone()).collect(), error: String::new() });
+        let (turn, now) = (self.gifs.clone(), self.gifs.load(Relaxed));
+        let all: Vec<_> = found.into_iter().map(|(g, from)| (g.url, from.into_iter().map(|u| self.gif_getter(u)).collect::<Vec<_>>())).collect();
+        for (url, from) in all {
+            let (ctx, turn) = (self.ctx.clone(), turn.clone());
+            tokio::spawn(async move {
+                let ours = || turn.load(Relaxed) == now;
+                let from = from.into_iter().map(|f| {
+                    let turn = turn.clone();
+                    async move { if turn.load(Relaxed) == now { f.await } else { Err(String::new()) } }
+                });
+                if let Some(animation) = moving(from.collect(), TILE_SIDE, TILE_BUDGET).await.filter(|_| ours()) {
+                    ctx.send(Event::GifPicture { account: ctx.id.clone(), url, animation });
+                }
+            });
+        }
+    }
+
     /// Fetches from Discord's CDN, a few at a time.
-    fn getter(&self, url: String) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+    fn getter(&self, url: String) -> impl Future<Output = Result<Vec<u8>, String>> + Send + use<> + 'static {
+        let ok = cdn::allowed(&url);
+        self.get_if(ok, url)
+    }
+
+    /// Or, for a GIF, from where that comes from.
+    fn gif_getter(&self, url: String) -> impl Future<Output = Result<Vec<u8>, String>> + Send + use<> + 'static {
+        let ok = cdn::allowed(&url) || cdn::gif_host(&url);
+        self.get_if(ok, url)
+    }
+
+    fn get_if(&self, ok: bool, url: String) -> impl Future<Output = Result<Vec<u8>, String>> + Send + use<> + 'static {
         let (files, turns) = (self.files, self.fetches.clone());
         async move {
-            if !cdn::allowed(&url) {
+            if !ok {
                 return Err("not a Discord picture address".into());
             }
             let _turn = turns.acquire().await;
@@ -1415,6 +1503,7 @@ impl Account {
             AccountCommand::Share { what, sound, quality } => self.share(what, sound, quality),
             AccountCommand::Camera { on, name } => self.camera(on, name),
             AccountCommand::Cameras => self.cameras(page),
+            AccountCommand::Gifs { room, query } => self.find_gifs(&room, query),
             AccountCommand::See { user, camera, on } => self.watch(user, camera, on),
             AccountCommand::PersonVolume { user, volume, muted } => self.loud(user, volume, muted),
             _ => {}
@@ -1712,6 +1801,7 @@ impl Account {
                 self.pins.insert(job.room.clone(), (list, true));
                 self.send_pins(&job.room);
             }
+            What::Gifs { query } => self.show_gifs(query, &v),
             // (its muted channels and its threads too)
             What::ReadServer { guild } => {
                 let rooms = self.st.as_ref().map(|st| st.all_unread_of(&guild)).unwrap_or_default();
@@ -1740,6 +1830,10 @@ impl Account {
                 }
                 self.pins.entry(job.room.clone()).or_default();
                 return self.send_pins(&job.room);
+            }
+            What::Gifs { query } => {
+                let (query, why) = (query.clone(), why.to_string());
+                return self.no_gifs(query, why);
             }
             What::Read | What::ReadServer { .. } | What::Typing => return,
             // (what becomes of the call is said: `drop_call`)

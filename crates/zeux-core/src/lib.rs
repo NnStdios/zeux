@@ -593,6 +593,20 @@ pub struct LinkPreview {
     pub title: String,
     pub description: String,
     pub image: Option<media::Picture>,
+    /// The picture's frames, when it moves.
+    pub animation: Option<media::Animation>,
+    /// The link is to a picture or a GIF: that is all there is to show of it, without a card round it.
+    pub bare: bool,
+}
+
+/// A GIF that was found ([`AccountCommand::Gifs`]): a message with its address shows it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gif {
+    pub url: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The first of [`preview_links`].
@@ -947,6 +961,11 @@ pub enum Event {
     /// Somebody calls the user in a DM (`on`), or doesn't any longer: they gave up, or it was
     /// answered or declined, here or elsewhere (`Capabilities::dm_calls`).
     Ring { account: String, room: String, on: bool },
+    /// The GIFs found for these words, or why there are none (`AccountCommand::Gifs`). Their pictures
+    /// come after them, one by one.
+    Gifs { account: String, query: String, gifs: Vec<Gif>, error: String },
+    /// How one of them looks (`url`: its address), small.
+    GifPicture { account: String, url: String, animation: media::Animation },
     /// The cameras there are, by their names (asked for with `AccountCommand::Cameras`).
     Cameras { account: String, names: Vec<String> },
     /// The next picture (a JPEG) of what somebody in the call shows, their screen or their camera
@@ -1305,6 +1324,8 @@ pub enum AccountCommand {
         #[serde(default)]
         quality: ShareQuality,
     },
+    /// GIFs to send in this room are looked for (`Capabilities::gifs`, answered with `Event::Gifs`).
+    Gifs { room: String, query: String },
     /// Voice: our camera, on or off in the call (`Capabilities::camera`). `name`: which one, of those
     /// there are (`Cameras`; "": the usual one). With one on already, another takes its place.
     Camera {
@@ -1723,6 +1744,8 @@ pub struct Capabilities {
     pub receipts: bool,
     /// Polls can be asked and voted in (`NewPoll`, `Vote`, `EndPoll`).
     pub polls: bool,
+    /// GIFs can be searched for there (`Gifs`), and sent by their address.
+    pub gifs: bool,
     /// What is typed is Markdown there too: `*waves*`, and `\_` for a plain `_`.
     pub markdown: bool,
     /// `||this||` is hidden until it's clicked.

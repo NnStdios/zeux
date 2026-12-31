@@ -1321,7 +1321,7 @@ impl World {
                 "Image" => of("url"),
                 _ => e.pointer("/image/url").and_then(Value::as_str).unwrap_or("").into(),
             };
-            let card = |image| Card { preview: LinkPreview { site: of("site_name"), title: of("title"), description: of("description"), image: None }, image };
+            let card = |image| Card { preview: LinkPreview { site: of("site_name"), title: of("title"), description: of("description"), image: None, ..Default::default() }, image };
             let image = self.through(&image);
             if image.is_empty() && of("title").is_empty() && of("description").is_empty() {
                 continue;

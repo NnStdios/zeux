@@ -270,6 +270,8 @@ const ON_WAY_FOR: Duration = Duration::from_secs(20);
 const STILLS_BUDGET: usize = 48 << 20;
 /// Link previews and cloud cards kept (each may hold a picture); the oldest go first.
 const LINKS_KEPT: usize = 160;
+/// GIFs of links that move at the same time (each takes up to 12 MB).
+const LINKS_MOVE: usize = 10;
 /// Blurhash stand-ins kept (32 px each, quick to make again).
 const BLURS_KEPT: usize = 3000;
 /// The frames of moving profile pictures and server icons before the least recently shown ones
@@ -294,7 +296,7 @@ fn light(v: &[Message]) -> Vec<Message> {
                 m.has_blur = false;
             }
             if m.embeds.iter().any(|e| e.has_image) {
-                m.embeds = model(m.embeds.iter().map(|e| Embed { image: Image::default(), has_image: false, ..e }).collect());
+                m.embeds = model(m.embeds.iter().map(|e| Embed { image: Image::default(), has_image: false, frames: ModelRc::default(), ..e }).collect());
             }
             if m.has_cloud_image {
                 m.cloud_image = Image::default();
@@ -374,6 +376,8 @@ struct Pics {
     /// link previews by URL (`None`: the page has none)
     previews: HashMap<String, Option<Preview>>,
     asked_links: HashSet<String>,
+    /// GIFs of links that moved until there were too many of them
+    stilled: HashSet<String>,
     /// Settings → link previews
     links_on: bool,
     /// cloud share links: what each one points at
@@ -677,6 +681,10 @@ struct Preview {
     title: SharedString,
     desc: SharedString,
     image: Option<(Image, f32)>,
+    /// how wide it is, when it's all there is to show (`bare`: no card round it)
+    bare: Option<f32>,
+    /// a GIF's frames, and how long each shows
+    frames: Option<(ModelRc<Image>, i32)>,
 }
 
 /// Fills in the previews of a message's links, those there are by now.
@@ -703,6 +711,10 @@ fn preview_of(url: &str, pics: &Pics) -> Embed {
         (e.site, e.title, e.desc) = (p.site.clone(), p.title.clone(), p.desc.clone());
         if let Some((img, h)) = &p.image {
             (e.image, e.has_image, e.image_h) = (img.clone(), true, *h);
+            (e.bare, e.image_w) = (p.bare.is_some() && !media, p.bare.unwrap_or(0.0));
+        }
+        if let Some((f, ms)) = &p.frames {
+            (e.frames, e.frame_ms) = (f.clone(), *ms);
         }
     }
     // no preview (not yet, none from the server, or a network without them) or an empty one:
@@ -769,6 +781,21 @@ fn place_cards(blocks: &mut [crate::TextBlock], urls: &[String]) -> bool {
 }
 
 impl Pics {
+    /// Of the links' GIFs only so many move, for the memory their frames take: past that the one whose
+    /// message is furthest up doesn't any longer (`at`: its row, `None`: in no message here).
+    fn stand_still(&mut self, at: impl Fn(&str) -> Option<usize>) -> Option<String> {
+        let moving = || self.previews.iter().filter(|(_, p)| p.as_ref().is_some_and(|p| p.frames.is_some())).map(|(u, _)| u);
+        if moving().count() <= LINKS_MOVE {
+            return None;
+        }
+        let old = moving().min_by_key(|u| at(u)).cloned()?;
+        if let Some(Some(p)) = self.previews.get_mut(&old) {
+            p.frames = None;
+        }
+        self.stilled.insert(old.clone());
+        Some(old)
+    }
+
     /// A link was looked up: past LINKS_KEPT the oldest one's preview and card go (asked for
     /// again if it shows up again).
     fn link_seen(&mut self, url: &str) {
@@ -780,6 +807,7 @@ impl Pics {
             let Some(old) = self.link_order.pop_front() else { break };
             self.previews.remove(&old);
             self.asked_links.remove(&old);
+            self.stilled.remove(&old);
             if matches!(self.clouds.get(&old), Some(Cloud::Ready { .. } | Cloud::Locked(_) | Cloud::Failed(_))) {
                 self.clouds.remove(&old);
             }
@@ -1473,7 +1501,7 @@ fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::med
 
 /// An animation's frames on an even clock (a frame that shows longer is in it several times,
 /// the same picture): the tick's length and the pictures.
-fn anim_frames(a: &core::media::Animation) -> (u32, Vec<Image>) {
+pub fn anim_frames(a: &core::media::Animation) -> (u32, Vec<Image>) {
     let pics: Vec<Image> = a.frames.iter().map(to_image).collect();
     let (tick, order) = a.ticks();
     (tick, order.into_iter().filter_map(|i| pics.get(i).cloned()).collect())
@@ -2924,6 +2952,8 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 crate::calls::show(app, ui);
             }
             Event::Ring { account, room, on } => ring_in(ui, account, room, on),
+            Event::Gifs { account, query, gifs, error } => crate::gifs::found(ui, account, query, gifs, &error),
+            Event::GifPicture { account, url, animation } => crate::gifs::picture(ui, &account, &url, &animation),
             Event::Cameras { account, names } => crate::callview::cameras_are(ui, &account, names),
             Event::Video { account, user, camera, picture } => crate::callview::comes(ui, account, user, camera, picture),
             Event::StreamUrl { event, url, header, .. } => {
@@ -4936,10 +4966,14 @@ fn ask_previews(account: &str, infos: &[core::MessageInfo]) {
         if !n.pics.links_on {
             return vec![];
         }
-        let mut v = vec![];
+        let (mut v, mut gifs) = (vec![], 0);
         for m in infos.iter().rev().take(120) {
             for link in links_of(m) {
-                if !n.pics.previews.contains_key(&link) && n.pics.asked_links.insert(link.clone()) {
+                let gif = n.pics.previews.get(&link).is_some_and(|p| p.as_ref().is_some_and(|p| p.frames.is_some())) || n.pics.stilled.contains(&link);
+                gifs += usize::from(gif);
+                // (one of the last ones here that had stopped, for another chat's: it moves again)
+                let again = gif && gifs <= LINKS_MOVE && n.pics.stilled.remove(&link);
+                if again || !n.pics.previews.contains_key(&link) && n.pics.asked_links.insert(link.clone()) {
                     v.push(link);
                 }
             }
@@ -4954,7 +4988,15 @@ fn ask_previews(account: &str, infos: &[core::MessageInfo]) {
 
 /// A link's preview came.
 fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
+    // (its words come before its picture, also when it's asked for once more)
+    let had = with_net(|n| n.pics.previews.get(url).is_some_and(|p| p.as_ref().is_some_and(|p| p.image.is_some()))).unwrap_or(false);
+    if had && p.as_ref().is_some_and(|p| p.image.is_none()) {
+        return;
+    }
+    let bare = p.as_ref().filter(|p| p.bare).and_then(|p| p.image.as_ref()).map(|i| bare_size(i.width, i.height));
     let pv = p.map(|p| Preview {
+        bare: bare.map(|b| b.0),
+        frames: p.animation.as_ref().map(anim_frames).filter(|(_, f)| f.len() > 1).map(|(ms, f)| (model(f), ms as i32)),
         site: p.site.into(),
         title: p.title.into(),
         desc: p.description.into(),
@@ -4965,21 +5007,34 @@ fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
             if crate::player::is_video_link(url) {
                 return (to_image(i), 532.0 * 9.0 / 16.0);
             }
+            if let Some((_, h)) = bare.filter(|_| !crate::player::is_media_link(url)) {
+                return (to_image(i), h);
+            }
             let (w, most) = if crate::player::is_media_link(url) { (532.0, 320.0) } else { (392.0, 190.0) };
             (to_image(i), (w * i.height as f32 / i.width as f32).min(most))
         }),
     });
     with_net(|n| {
+        let moves = pv.as_ref().is_some_and(|p| p.frames.is_some());
         n.pics.previews.insert(url.to_string(), pv);
         n.pics.link_seen(url);
+        // (too many that move: the one furthest up stands still from now on)
+        let still = if moves { n.pics.stand_still(|u| (0..app.messages.row_count()).rev().find(|&i| app.messages.row_data(i).is_some_and(|m| m.embeds.iter().any(|e| e.url == u)))) } else { None };
         for i in 0..app.messages.row_count() {
             let Some(mut m) = app.messages.row_data(i) else { continue };
-            if m.embeds.iter().any(|e| e.url.as_str() == url) {
+            if m.embeds.iter().any(|e| e.url.as_str() == url || Some(e.url.as_str()) == still.as_deref()) {
                 fill_previews(&mut m, &n.pics);
                 app.messages.set_row_data(i, m);
             }
         }
     });
+}
+
+/// How large a picture or a GIF of a link is in the chat.
+fn bare_size(w: u32, h: u32) -> (f32, f32) {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let by = (400.0 / w).min(300.0 / h).min(1.0);
+    ((w * by).max(48.0), (h * by).max(32.0))
 }
 
 /// Opens a web link in the browser.
@@ -6551,7 +6606,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && (&a.poll_state, &a.poll_note) == (&b.poll_state, &b.poll_note)
         && a.poll.iter().eq(b.poll.iter())
         && a.image_ready == b.image_ready
-        && a.embeds.iter().map(|e| (e.url, e.title, e.has_image)).eq(b.embeds.iter().map(|e| (e.url, e.title, e.has_image)))
+        && a.embeds.iter().map(|e| (e.url, e.title, e.has_image, e.frames.row_count())).eq(b.embeds.iter().map(|e| (e.url, e.title, e.has_image, e.frames.row_count())))
         && a.has_image == b.has_image
         && a.reactions.row_count() == b.reactions.row_count()
         && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine && x.who == y.who)
@@ -6849,6 +6904,17 @@ pub fn takes_messages(app: &App, ui: &AppWindow) -> bool {
         toast(ui, why);
     }
     why.is_empty()
+}
+
+/// Sends an address by itself in the open chat (a GIF's), as the answer to what is answered. What is
+/// in the composer stays there.
+pub fn send_link(app: &mut App, ui: &AppWindow, url: &str) {
+    let Some((account, room)) = open_key(app).filter(|_| takes_messages(app, ui)) else { return };
+    back_to_latest(app, ui);
+    let s = st(ui);
+    let reply = with_net(|n| n.reply_event.take()).flatten().filter(|r| !s.get_reply_to().is_empty() && answerable(app, r));
+    s.set_reply_to("".into());
+    account_cmd(&account, AccountCommand::Send { room, text: url.into(), reply_to: reply });
 }
 
 /// Sends a message in a real chat, then the files waiting in its composer. `true`: handled
@@ -9086,6 +9152,13 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             with_net(|n| n.accounts[0].status = core::Status::Offline("signed out by the server".into()));
             rebuild(app, ui);
         }
+        "fake-gifs" => crate::gifs::pretend(ui),
+        // a link's GIF, for a message with that link
+        "fake-gif" => {
+            let a = crate::gifs::made_up(6, 240, 180);
+            with_net(|n| n.pics.links_on = true);
+            preview_in(app, v, Some(core::LinkPreview { bare: true, image: a.frames.first().cloned(), animation: Some(a), ..Default::default() }));
+        }
         // the picker of what to share, with made-up screens and windows (`all`: in any quality)
         "fake-share" => {
             s.set_show_stream_picker(true);
@@ -9142,11 +9215,12 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
         // a message shown in the open chat only (nothing is sent); `\n` for a line break
         "fake-msg" => {
             let text = v.replace("\\n", "\n");
-            let info = core::MessageInfo { id: format!("fake{}", app.messages.row_count()), sender: "tester".into(), sender_id: "@tester:x".into(), ts_ms: core::time::now_ms(), text, ..Default::default() };
+            let info = core::MessageInfo { id: format!("fake{}", app.messages.row_count()), sender: "tester".into(), sender_id: "@tester:x".into(), ts_ms: core::time::now_ms(), link: core::preview_links(&text).into_iter().next().unwrap_or_default(), text, ..Default::default() };
             let m = with_net(|n| to_messages("", &[info], &mut n.pics)).unwrap_or_default();
             for m in m {
                 app.messages.push(m);
             }
+            s.set_loading(false);
         }
         "send" => {
             send_message(app, ui, v);

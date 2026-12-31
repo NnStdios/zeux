@@ -651,7 +651,7 @@ pub async fn link_preview(client: &Client, url: &str) -> Result<Option<zeux_core
         }
     }
     let clip = |s: String, n: usize| if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>().trim_end()) } else { s };
-    Ok(Some(zeux_core::LinkPreview { site: clip(site, 60), title: clip(title, 200), description: clip(description, 400), image }))
+    Ok(Some(zeux_core::LinkPreview { site: clip(site, 60), title: clip(title, 200), description: clip(description, 400), image, ..Default::default() }))
 }
 
 #[cfg(test)]

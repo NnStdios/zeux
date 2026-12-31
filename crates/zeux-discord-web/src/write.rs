@@ -55,6 +55,8 @@ pub enum What {
     Pin { event: String },
     /// Which messages are pinned.
     Pins,
+    /// GIFs are looked for, by these words.
+    Gifs { query: String },
     /// The chat is read up to its end.
     Read,
     /// So is everything in its server, these rooms among it.
@@ -106,6 +108,7 @@ impl What {
             What::React { .. } => "a reaction",
             What::Pin { .. } => "a pin",
             What::Pins => "the list of pins",
+            What::Gifs { .. } => "looking for GIFs",
             What::Read | What::ReadServer { .. } => "marking as read",
             What::Typing => "showing that we type",
             What::Join { .. } => "joining a call",
@@ -362,6 +365,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::React { event, reaction } => desk.react(event, reaction).await,
         What::Pin { event } => desk.pin(event).await,
         What::Pins => desk.pins().await,
+        What::Gifs { query } => desk.gifs(query).await,
         What::Read => desk.read().await,
         What::ReadServer { .. } => desk.read_server().await,
         What::Typing => desk.typing().await,
@@ -814,6 +818,25 @@ impl Desk {
         let to = [format!("/channels/{}/messages/pins", self.room), format!("/channels/{}/pins", self.room)];
         let r = self.answer(Duration::from_secs(6), |p| to.iter().any(|t| t == p.split('?').next().unwrap_or(p)), false).await;
         self.press("Ctrl+p").await?;
+        r
+    }
+
+    /// The page's own search for them, which asks Discord. (It's closed again: what is sent is the
+    /// GIF's address, as a message.)
+    async fn gifs(&mut self, query: &str) -> Result<Value, Failed> {
+        self.arrive().await?;
+        let search = "const s = document.querySelector('[id^=\"gif-picker\"] input'); if (!s) return null; s.focus(); return document.activeElement === s";
+        self.press("Ctrl+g").await?;
+        if self.until(PICKER, search).await?.is_none() {
+            return Err("Discord's page didn't open its GIFs".into());
+        }
+        let r = match self.hand.type_text(query).await {
+            Ok(()) => self.answer(Duration::from_secs(8), |p| p.split('?').next() == Some("/gifs/search"), false).await,
+            Err(e) => Err(Failed::No(format!("Discord's page didn't take it ({e})"))),
+        };
+        if self.js("return !!document.querySelector('[id^=\"gif-picker\"]')").await? == true {
+            self.press("Escape").await?;
+        }
         r
     }
 
