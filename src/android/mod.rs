@@ -59,6 +59,8 @@ fn android_main(app: AndroidApp) {
         std::env::set_var("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts:/data/misc/user/0/cacerts-added");
     }
     fonts(&app, &data.join("fonts"));
+    // (Slint looks for fonts as it's set up, below)
+    crate::fonts::install();
     // files picked or shared the last time were copies
     let _ = std::fs::remove_dir_all(tmp.join("picked"));
     // SAFETY: android-activity's pointers, good while the app runs

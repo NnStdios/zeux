@@ -8,7 +8,11 @@
 # Needs, besides Rust (rustup) and a JDK 17 or later: the Android SDK in $ANDROID_HOME (or
 # ~/Android/Sdk) with a platform, build-tools and an NDK, the newest of each being used:
 #   sdkmanager "platforms;android-36" "build-tools;36.1.0" "ndk;30.0.16248370"
-# (NDK 30 or later: Skia is built with its libc++.) No Gradle: it is one library and three Java classes.
+# (NDK 30 or later: Skia is built with its libc++.) No Gradle: it is one library and three Java
+# classes.
+#
+# The bundled font (scripts/build-font.sh) goes in too, and is built if it isn't there yet;
+# $ZEUX_NO_FONT=1 leaves it out (Zeux uses the phone's then).
 #
 # Signing: $ZEUX_KEYSTORE (with $ZEUX_KEYSTORE_PASS, and $ZEUX_KEY_ALIAS if it has several), or a
 # debug key made once in ~/.android. Android installs an update only over an app with the same
@@ -35,6 +39,10 @@ for d in "$ndk" "$tools" "$platform"; do
 done
 command -v javac >/dev/null || { echo "No JDK (javac) found." >&2; exit 1; }
 
+if [ ! -f fonts/bundled/family.txt ] && [ "${ZEUX_NO_FONT:-}" != 1 ]; then
+  bash scripts/build-font.sh
+fi
+
 target="$arch-linux-android"
 rustup target add "$target" >/dev/null 2>&1 || true
 bin="$ndk/toolchains/llvm/prebuilt/$(ls "$ndk/toolchains/llvm/prebuilt" | head -n 1)/bin"
@@ -57,7 +65,7 @@ version="${version#v}"
 IFS=. read -r major minor patch <<<"${version%%-*}"
 code=$((major * 10000 + ${minor:-0} * 100 + ${patch:-0}))
 
-# the bundled font, if it was built (scripts/build-font.sh); Android's own otherwise
+# the bundled font
 if [ -f fonts/bundled/family.txt ]; then
   mkdir -p "$out/assets/fonts"
   cp fonts/bundled/family.txt "$out/assets/fonts/"
@@ -65,7 +73,7 @@ if [ -f fonts/bundled/family.txt ]; then
   { echo "$version $(cat "$out"/assets/fonts/* | sha256sum | cut -c1-16)"; ls "$out/assets/fonts"; } >"$out/list.txt"
   mv "$out/list.txt" "$out/assets/fonts/"
 else
-  echo "note: no bundled font, run scripts/build-font.sh first (Zeux uses the phone's)" >&2
+  echo "note: without the bundled font (Zeux uses the phone's)" >&2
 fi
 
 "$tools/aapt2" compile --dir android/res -o "$out/res.zip"

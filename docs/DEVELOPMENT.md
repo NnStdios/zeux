@@ -42,6 +42,7 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
   ```
 
   Keep the file and its password somewhere safe, outside the repository: without them no later APK installs over the ones signed with it. For an APK of your own that does, build with `ZEUX_KEYSTORE=…/zeux.keystore ZEUX_KEYSTORE_PASS=…`.
+- Zeux's font has to be in `fonts/bundled` to come with the APK. The script builds it if it isn't there; `ZEUX_NO_FONT=1` goes on without it.
 - The app is the same `src/` and `ui/`. What only Android can do (the file picker, notifications, the clipboard, the microphone's permission) is in `src/android/` and the Java files in `android/`.
 - A window narrower than 640 px is laid out for a phone on any system (`Theme.phone`): the lists, the chat and the members are pages beside each other. `ZEUX_OFFSCREEN=400,860` or a narrow window shows it on a computer.
 - The platforms run inside the app: Android has no program to start again, and ends extra processes as it likes. Matrix, Mumble, IRC, Stoat and Fluxer are there. Discord needs the hidden browser, so it isn't.
