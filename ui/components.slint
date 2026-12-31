@@ -2299,7 +2299,10 @@ export component NavItem inherits Rectangle {
 // Darkened backdrop for modals; a click outside closes.
 export component Scrim inherits Rectangle {
     callback dismiss();
-    background: Theme.scrim;
+    // what's open is a menu: nothing is darkened, and a press on the title bar closes it too
+    // (its own button in the bar, pressed again, closes it so)
+    in property <bool> menu;
+    background: root.menu ? transparent : Theme.scrim;
     property <float> shown: 0;
     animate shown { duration: Theme.anim; easing: Motion.ease; }
     opacity: root.shown;
@@ -2331,6 +2334,9 @@ export component Scrim inherits Rectangle {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 AppState.window-drag();
+                if (root.menu) {
+                    root.dismiss();
+                }
             }
         }
         double-clicked => { AppState.window-maximize(); }

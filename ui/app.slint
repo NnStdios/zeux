@@ -818,7 +818,7 @@ export component AppWindow inherits Window {
             height: parent.height - 60px;
         }
         if AppState.show-profile-menu: Scrim {
-            background: transparent;
+            menu: true;
             dismiss => { AppState.show-profile-menu = false; }
         }
         if AppState.show-profile-menu: ProfileMenu {
@@ -955,7 +955,7 @@ export component AppWindow inherits Window {
             y: Theme.phone ? Theme.safe-top + 10px : 90px;
         }
         if AppState.show-user-menu: Scrim {
-            background: transparent;
+            menu: true;
             dismiss => { AppState.show-user-menu = false; }
         }
         if AppState.show-user-menu: UserMenu {
@@ -977,7 +977,7 @@ export component AppWindow inherits Window {
         }
         // the chat's pinned messages, under the pin button
         if AppState.show-pins: Scrim {
-            background: transparent;
+            menu: true;
             dismiss => { AppState.show-pins = false; }
         }
         if AppState.show-pins: PinsPanel {
@@ -986,7 +986,7 @@ export component AppWindow inherits Window {
         }
         // the chat's threads, under the thread button
         if AppState.show-threads: Scrim {
-            background: transparent;
+            menu: true;
             dismiss => { AppState.show-threads = false; }
         }
         if AppState.show-threads: ThreadsPanel {
@@ -995,7 +995,7 @@ export component AppWindow inherits Window {
         }
         // the reaction picker, by the button that opened it
         if AppState.react-for >= 0: Scrim {
-            background: transparent;
+            menu: true;
             dismiss => { AppState.react-for = -1; }
         }
         if AppState.react-for >= 0: EmojiPicker {
@@ -1088,7 +1088,7 @@ export component AppWindow inherits Window {
         if AppState.show-image: ImageViewer { }
         // over the profile card and the picture viewer: their menus
         if AppState.show-ctx-menu: Scrim {
-            background: transparent;
+            menu: true;
             dismiss => { AppState.show-ctx-menu = false; }
         }
         if AppState.show-ctx-menu: ContextMenu {
