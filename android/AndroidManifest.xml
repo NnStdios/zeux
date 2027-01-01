@@ -18,6 +18,11 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- the name of the password manager that is asked to sign in -->
+    <queries>
+        <intent><action android:name="android.service.autofill.AutofillService" /></intent>
+    </queries>
+
     <!-- no backup: the accounts' keys don't belong in one -->
     <application android:label="Zeux" android:icon="@drawable/icon" android:theme="@style/Zeux" android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup" android:extractNativeLibs="true" android:hardwareAccelerated="true"

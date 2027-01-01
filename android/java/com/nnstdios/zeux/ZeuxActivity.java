@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
@@ -41,12 +42,15 @@ import android.util.Size;
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewStructure;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.autofill.AutofillManager;
+import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
@@ -377,21 +381,61 @@ public class ZeuxActivity extends NativeActivity {
         return m != null && m.isEnabled();
     }
 
+    /** The name of the app that fills other apps' fields here. */
+    private String filler() {
+        try {
+            ComponentName c = getSystemService(AutofillManager.class).getAutofillServiceComponentName();
+            return c == null ? "" : getPackageManager().getApplicationInfo(c.getPackageName(), 0).loadLabel(getPackageManager()).toString();
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return "";
+        }
+    }
+
     // Zeux draws its own text fields, and a password manager fills only Android's
     public void askLogin(String server) {
         runOnUiThread(() -> {
+            AutofillManager filling = getSystemService(AutofillManager.class);
+            String by = filler().isEmpty() ? "Your password manager" : filler();
+            TextView note = new TextView(this);
+            note.setText("Waiting for " + (filler().isEmpty() ? "your password manager" : by) + "…");
+            // (the password manager looks for the server's entry, as if this were its web page)
+            String site = server.replaceFirst("^[a-z]+://", "").replaceFirst("[/:].*$", "");
+            LinearLayout both = new LinearLayout(this) {
+                @Override
+                public void dispatchProvideAutofillStructure(ViewStructure s, int flags) {
+                    super.dispatchProvideAutofillStructure(s, flags);
+                    s.setWebDomain(site);
+                }
+            };
             EditText user = field("User name", View.AUTOFILL_HINT_USERNAME, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             EditText password = field("Password", View.AUTOFILL_HINT_PASSWORD, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            LinearLayout both = new LinearLayout(this);
             both.setOrientation(LinearLayout.VERTICAL);
             int side = (int) (20 * getResources().getDisplayMetrics().density);
             both.setPadding(side, side / 2, side, 0);
+            both.addView(note);
             both.addView(user);
             both.addView(password);
+            AutofillManager.AutofillCallback heard = new AutofillManager.AutofillCallback() {
+                @Override
+                public void onAutofillEvent(View view, int event) {
+                    note.setText(event == EVENT_INPUT_UNAVAILABLE
+                        ? by + " offers nothing for " + site + ". It goes by the address in an entry. Or type it in here."
+                        : "Pick the entry " + by + " offers, above the keyboard or at the field.");
+                }
+            };
+            filling.registerCallback(heard);
             AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Sign in to " + server)
                 .setView(both)
                 .setNegativeButton("Cancel", null)
+                // (Android asks one app, Google's until another is chosen)
+                .setNeutralButton("Another app…", (x, y) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:" + getPackageName())));
+                    } catch (ActivityNotFoundException e) {
+                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    }
+                })
                 .setPositiveButton("Fill in", (x, y) -> {
                     String u = user.getText().toString(), p = password.getText().toString();
                     in(() -> signIn(u, p));
@@ -399,10 +443,13 @@ public class ZeuxActivity extends NativeActivity {
                 .create();
             d.setOnShowListener(x -> {
                 user.requestFocus();
-                getSystemService(AutofillManager.class).requestAutofill(user);
+                filling.requestAutofill(user);
             });
+            d.setOnDismissListener(x -> filling.unregisterCallback(heard));
             // (a tap beside it, with the keyboard moving it about, would lose what is typed)
             d.setCanceledOnTouchOutside(false);
+            // (most keyboards show the entries above their keys, and only there)
+            d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
             d.show();
         });
     }
@@ -410,6 +457,8 @@ public class ZeuxActivity extends NativeActivity {
     private EditText field(String label, String hint, int type) {
         EditText e = new EditText(this);
         e.setHint(label);
+        // (before the type, or a password would show)
+        e.setSingleLine();
         e.setInputType(type);
         e.setAutofillHints(hint);
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
