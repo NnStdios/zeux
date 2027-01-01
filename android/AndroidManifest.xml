@@ -18,9 +18,15 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- the name of the password manager that is asked to sign in -->
+    <!-- the name of the password manager that is asked to sign in, and the apps links open in -->
     <queries>
         <intent><action android:name="android.service.autofill.AutofillService" /></intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <!-- (any host: without one only browsers, not the apps for some sites) -->
+            <data android:scheme="https" android:host="*" />
+        </intent>
     </queries>
 
     <!-- no backup: the accounts' keys don't belong in one -->

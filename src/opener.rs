@@ -46,7 +46,7 @@ pub fn open(what: &str) {
 }
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
-pub use linux::{desktop_file, said, start};
+pub use linux::{app_command, desktop_file, desktop_files, icon_file, said, start};
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod linux {
@@ -88,14 +88,53 @@ mod linux {
         (o.status.success() && !s.is_empty()).then_some(s)
     }
 
-    /// A desktop file's text, by its name.
-    pub fn desktop_file(name: &str) -> Option<String> {
+    /// Where desktop files and icons are, the user's own first.
+    fn shares() -> Vec<PathBuf> {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let own = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
         let shared = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         let mut dirs = vec![own.clone(), own.join("flatpak/exports/share"), "/var/lib/flatpak/exports/share".into()];
         dirs.extend(shared.split(':').map(PathBuf::from));
-        dirs.iter().find_map(|d| std::fs::read_to_string(d.join("applications").join(name)).ok())
+        dirs
+    }
+
+    /// A desktop file's text, by its name.
+    pub fn desktop_file(name: &str) -> Option<String> {
+        shares().iter().find_map(|d| std::fs::read_to_string(d.join("applications").join(name)).ok())
+    }
+
+    /// Every desktop file's name and text, once each.
+    pub fn desktop_files() -> Vec<(String, String)> {
+        let mut seen = std::collections::HashSet::new();
+        let all = shares().into_iter().filter_map(|d| std::fs::read_dir(d.join("applications")).ok()).flatten().flatten();
+        all.filter_map(|e| {
+            let name = e.file_name().into_string().ok().filter(|n| n.ends_with(".desktop"))?;
+            let text = std::fs::read_to_string(e.path()).ok()?;
+            seen.insert(name.clone()).then_some((name, text))
+        })
+        .collect()
+    }
+
+    /// An app's icon by the name its desktop file gives (or its path there).
+    pub fn icon_file(name: &str) -> Option<String> {
+        let found = |p: PathBuf| p.is_file().then(|| p.to_string_lossy().into_owned());
+        if name.starts_with('/') {
+            return found(name.into());
+        }
+        if name.is_empty() {
+            return None;
+        }
+        let sizes = ["128x128", "96x96", "64x64", "48x48", "256x256", "scalable", "512x512", "32x32"];
+        shares().iter().find_map(|d| {
+            let of = |s: &&str| found(d.join("icons/hicolor").join(s).join("apps").join(format!("{name}.{}", if *s == "scalable" { "svg" } else { "png" })));
+            sizes.iter().find_map(of).or_else(|| ["png", "svg"].iter().find_map(|e| found(d.join("pixmaps").join(format!("{name}.{e}")))))
+        })
+    }
+
+    /// The command that opens a link in this app (in a terminal of its own, if it's one for that).
+    pub fn app_command(desktop: &str, url: &str) -> Option<Vec<String>> {
+        let cmd = filled(desktop, url)?;
+        if entry(desktop, "Terminal") == Some("true") { terminal(cmd) } else { Some(cmd) }
     }
 
     /// The command that opens `path`, when its app is one for a terminal.
@@ -123,9 +162,11 @@ mod linux {
     }
 
     pub(super) fn command(desktop: &str, path: &str) -> Option<Vec<String>> {
-        if entry(desktop, "Terminal") != Some("true") {
-            return None;
-        }
+        if entry(desktop, "Terminal") == Some("true") { filled(desktop, path) } else { None }
+    }
+
+    /// An app's command with what it's to open in it.
+    fn filled(desktop: &str, path: &str) -> Option<Vec<String>> {
         let mut cmd = Vec::new();
         for w in words(entry(desktop, "Exec")?, true) {
             match w.as_str() {

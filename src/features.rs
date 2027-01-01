@@ -2263,6 +2263,8 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.link_previews = s.get_link_previews();
     p.emoji_tone = s.get_emoji_tone().to_string();
     p.strip_photos = s.get_strip_photos();
+    p.link_mode = s.get_link_mode().to_string();
+    p.link_rules = crate::linkapps::rules();
     p.cloud_links = s.get_cloud_links();
     p.cloud_hosts = s.get_cloud_hosts().to_string();
     p.chat_previews = s.get_chat_previews();
@@ -2516,6 +2518,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         crate::emoji::set_tone(&p.emoji_tone);
         s.set_strip_photos(p.strip_photos);
         zeux_core::details::keep(!p.strip_photos);
+        s.set_link_mode(p.link_mode.clone().into());
+        crate::linkapps::set_rules(ui, p.link_rules.clone());
         s.set_cloud_links(p.cloud_links);
         s.set_cloud_hosts(p.cloud_hosts.clone().into());
         s.set_chat_previews(p.chat_previews);

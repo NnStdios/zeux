@@ -18,12 +18,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.graphics.fonts.Font;
 import android.graphics.text.PositionedGlyphs;
@@ -61,8 +64,10 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Zeux's window on Android. The app itself is Rust (libzeux_ui.so, android_main in
@@ -493,6 +498,69 @@ public class ZeuxActivity extends NativeActivity {
                 Toast.makeText(this, "Nothing here opens this", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private List<ResolveInfo> openers(String url) {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        // (all: without it only those the phone's settings let open such links)
+        return getPackageManager().queryIntentActivities(i, PackageManager.MATCH_ALL);
+    }
+
+    /** The apps that open one of these links: activity, name, "browser" if it opens any page, icon's file. */
+    public String linkApps(String urls) {
+        Set<String> browsers = new HashSet<>(), seen = new HashSet<>();
+        for (ResolveInfo r : openers("https://zeux.invalid/")) {
+            browsers.add(r.activityInfo.packageName);
+        }
+        StringBuilder out = new StringBuilder();
+        for (String url : urls.split("\n")) {
+            for (ResolveInfo r : openers(url)) {
+                String app = r.activityInfo.packageName;
+                if (app.equals(getPackageName()) || !r.activityInfo.exported || !seen.add(app)) {
+                    continue;
+                }
+                String name = r.activityInfo.applicationInfo.loadLabel(getPackageManager()).toString().replaceAll("\\s+", " ");
+                out.append(new ComponentName(app, r.activityInfo.name).flattenToString()).append('\t').append(name).append('\t')
+                    .append(browsers.contains(app) ? "browser" : "").append('\t').append(iconFile(r, app)).append('\n');
+            }
+        }
+        return out.toString();
+    }
+
+    /** An app's icon as a file, made once for each of its versions. */
+    private String iconFile(ResolveInfo r, String app) {
+        try {
+            File dir = new File(getCacheDir(), "appicons");
+            File to = new File(dir, app + "-" + getPackageManager().getPackageInfo(app, 0).lastUpdateTime + ".png");
+            if (to.length() == 0) {
+                dir.mkdirs();
+                Bitmap b = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888);
+                Drawable d = r.activityInfo.applicationInfo.loadIcon(getPackageManager());
+                d.setBounds(0, 0, 128, 128);
+                d.draw(new Canvas(b));
+                try (OutputStream o = new FileOutputStream(to)) {
+                    b.compress(Bitmap.CompressFormat.PNG, 100, o);
+                }
+                b.recycle();
+            }
+            return to.getPath();
+        } catch (IOException | PackageManager.NameNotFoundException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** A link in this app, whatever the phone's settings say of its links. */
+    public boolean openIn(String app, String url) {
+        ComponentName c = ComponentName.unflattenFromString(app);
+        if (c == null) {
+            return false;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
     }
 
     static String mime(String path) {

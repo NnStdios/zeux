@@ -8,6 +8,8 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+use crate::linkcheck::domain;
 use crate::logins::Login;
 use crypto_box::aead::{Aead, AeadCore, OsRng};
 use crypto_box::{PublicKey, SalsaBox, SecretKey};
@@ -317,20 +319,6 @@ pub fn host(address: &str) -> &str {
 pub fn fits(url: &str, site: &str) -> bool {
     let (url, site) = (host(url).to_ascii_lowercase(), host(site).to_ascii_lowercase());
     !url.is_empty() && (url == site || (url.contains('.') && site.ends_with(&format!(".{url}"))))
-}
-
-/// The domain a server belongs to ("example.org" for "voice.example.org"); a number has none.
-/// (By the shape of the name, without a list of every registry: "co.uk" and its like are seen by
-/// how short they are.)
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn domain(host: &str) -> Option<String> {
-    let parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
-    if parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
-        return None;
-    }
-    let n = parts.len();
-    let take = if n >= 2 && parts[n - 1].len() == 2 && parts[n - 2].len() <= 3 { 3 } else { 2 };
-    (n >= take).then(|| parts[n - take..].join("."))
 }
 
 /// An entry with this URL and title may be meant for the server, without being under its name:

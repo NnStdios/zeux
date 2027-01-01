@@ -1036,6 +1036,7 @@ component AccountsPage inherits VerticalLayout {
 
 // ---------------- Media ----------------
 component MediaPage inherits VerticalLayout {
+    property <string> links-usual: AppState.android ? "first" : "system";
     spacing: 18px;
     PageTitle { title: "Media"; subtitle: "The player, what attachments become, and link and cloud previews."; }
     SectionLabel { text: "SENDING"; }
@@ -1260,6 +1261,69 @@ component MediaPage inherits VerticalLayout {
                     toggled(on) => {
                         AppState.mpv-tachytome = on;
                         AppState.caret-changed();
+                    }
+                }
+            }
+        }
+    }
+    SectionLabel { text: "LINKS"; }
+    Card {
+        height: lkl.preferred-height;
+        lkl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            // (src/linkapps.rs)
+            SettingRow {
+                title: "Open links in";
+                desc: AppState.link-mode == "always" ? "Each link asks which app to open it in, unless its site has one below."
+                    : AppState.link-mode == "first" ? "The first link to a site asks which app to open it in, and remembers it if you want." + (AppState.android ? " Only when an app besides your browser can." : "")
+                    : AppState.android ? "What Android's own settings say." : "Your default browser.";
+                off-default: AppState.link-mode != root.links-usual;
+                reset => { AppState.link-mode = root.links-usual; AppState.caret-changed(); }
+                Options {
+                    options: ["system", "first", "always"];
+                    labels: [AppState.android ? "Android" : "Browser", AppState.android ? "Ask once" : "Ask once per site", "Always ask"];
+                    value: AppState.link-mode;
+                    picked(v) => { AppState.link-mode = v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "An app for a site";
+                desc: "Its links open there, whatever is picked above: YouTube in Grayjay, for example. Type the site, then pick the app.";
+                HorizontalLayout {
+                    spacing: 8px;
+                    where := SearchField {
+                        width: Theme.control-w(200px) - (Theme.phone ? 108px : 0px);
+                        show-icon: false;
+                        placeholder: "youtube.com";
+                        accepted(t) => { if (AppState.link-rule-for(t)) { self.text = ""; } }
+                    }
+                    Button {
+                        width: 100px;
+                        text: "Pick app";
+                        kind: "secondary";
+                        height: 34px;
+                        clicked => { if (AppState.link-rule-for(where.text)) { where.text = ""; } }
+                    }
+                }
+            }
+            for r in AppState.link-rules: VerticalLayout {
+                Divider { }
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 8px;
+                    Text { text: r.site; color: Theme.text; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                    Text { text: r.app; color: Theme.text-muted; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; min-width: 0px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: "Change"; kind: "ghost"; height: 30px; clicked => { AppState.link-rule-for(r.site); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton { icon: Icons.x; size: 30px; icon-size: 13px; clicked => { AppState.link-rule-forget(r.site); } }
                     }
                 }
             }

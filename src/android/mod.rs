@@ -232,6 +232,20 @@ pub fn open(what: &str) {
     tell(jni_str!("open"), jni_sig!((JString) -> void), &[what]);
 }
 
+/// The apps that open one of these links, a line each: activity, name, "browser" or nothing, icon.
+pub fn link_apps(urls: &str) -> String {
+    call(jni_str!("linkApps"), jni_sig!((JString) -> JString), &[urls], |env, v| {
+        let s = env.cast_local::<JString>(v.l()?)?;
+        s.try_to_string(env)
+    })
+    .unwrap_or_default()
+}
+
+/// Opens a link in that app. `false`: it isn't there, or won't.
+pub fn open_in(app: &str, url: &str) -> bool {
+    call(jni_str!("openIn"), jni_sig!((JString, JString) -> jboolean), &[app, url], |_, v| v.z()).unwrap_or(false)
+}
+
 pub fn copy(text: &str) {
     tell(jni_str!("copy"), jni_sig!((JString) -> void), &[text]);
 }

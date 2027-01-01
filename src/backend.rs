@@ -5099,12 +5099,14 @@ fn bare_size(w: u32, h: u32) -> (f32, f32) {
     ((w * by).max(48.0), (h * by).max(32.0))
 }
 
-/// Opens a web link in the browser.
+/// Opens a web link in the browser, or the app picked for its site (`linkapps.rs`).
 pub fn open_link(url: &str) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
-    shell_open(url);
+    if !only_says(url) {
+        crate::linkapps::open(&crate::ui(), url);
+    }
 }
 
 /// Opens a web link in the browser's private window, or says why it can't: never in an
@@ -5115,14 +5117,20 @@ pub fn open_link_private(ui: &AppWindow, url: &str) {
     }
 }
 
+/// A scripted test run leaves the rest of the computer alone.
+fn only_says(what: &str) -> bool {
+    let test = std::env::var_os("ZEUX_MEMSTEPS").is_some();
+    if test {
+        eprintln!("(would open {what})");
+    }
+    test
+}
+
 /// Opens a web link, a file or a folder the way the system does (`opener.rs`).
 pub fn shell_open(what: &str) {
-    // a scripted test run leaves the rest of the computer alone
-    if std::env::var_os("ZEUX_MEMSTEPS").is_some() {
-        eprintln!("(would open {what})");
-        return;
+    if !only_says(what) {
+        crate::opener::open(what);
     }
-    crate::opener::open(what);
 }
 
 /// A picture came (or couldn't be had).

@@ -30,6 +30,7 @@ mod forward;
 mod gifs;
 mod fonts;
 mod highlight;
+mod linkapps;
 mod linkcheck;
 mod hop;
 mod images;
@@ -3814,6 +3815,11 @@ fn wire_callbacks(win: &AppWindow) {
     // a link clicked (its embed's title too): the system's app for it, a video's as well; only
     // an embed's picture or play button plays it here
     // (with Shift held: in the browser's private window)
+    s.on_link_app_icon(|path| linkapps::icon(&path));
+    s.on_link_app_search(|q| linkapps::search(&ui(), &q));
+    s.on_link_app_pick(|i| linkapps::picked(&ui(), i));
+    s.on_link_rule_for(|site| linkapps::for_site(&ui(), &site));
+    s.on_link_rule_forget(|site| linkapps::forget(&ui(), &site));
     s.on_open_link(|url| {
         if SHIFT_HELD.get() {
             backend::open_link_private(&ui(), &url);

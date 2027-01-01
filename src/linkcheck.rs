@@ -62,6 +62,19 @@ fn links(raw: &str) -> Vec<(&str, &str)> {
     out
 }
 
+/// The domain a server belongs to ("example.org" for "voice.example.org"); a number has none.
+/// (By the shape of the name, without a list of every registry: "co.uk" and its like are seen by
+/// how short they are.)
+pub fn domain(host: &str) -> Option<String> {
+    let parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let n = parts.len();
+    let take = if n >= 2 && parts[n - 1].len() == 2 && parts[n - 2].len() <= 3 { 3 } else { 2 };
+    (n >= take).then(|| parts[n - take..].join("."))
+}
+
 /// Top-level names a web address in a link's text usually ends in (a file's name, `notes.md`,
 /// isn't taken for one).
 const TLDS: &[&str] = &[

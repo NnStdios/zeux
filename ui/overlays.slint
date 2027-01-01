@@ -1378,6 +1378,182 @@ export component ContextMenu inherits Glass {
 }
 
 // Forward a message: pick chats (of the same account), add a message if you like, Send.
+// Which app a link opens in (src/linkapps.rs).
+export component LinkAppsDialog inherits Glass {
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "link-apps";
+    covers-app: true;
+    property <bool> setting: AppState.link-url == "";
+    property <bool> many: AppState.link-count > 8;
+    property <length> row-h: Theme.phone ? 56px : 46px;
+    property <length> list-max: max(132px, min(8.5 * root.row-h, Theme.free-h - 280px));
+    // as high as before a search: its top stays put while that makes the list shorter
+    out property <length> whole-h: self.height - list.height + min(AppState.link-count * root.row-h, root.list-max)
+        - (AppState.link-apps.length == 0 ? 60px : 0px);
+    width: min(440px, Theme.win-w - 16px);
+    height: ll.preferred-height;
+    function step(a: string) {
+        if (a == "down" || a == "tab") {
+            AppState.link-index = min(AppState.link-apps.length - 1, AppState.link-index + 1);
+        } else if (a == "up" || a == "backtab") {
+            AppState.link-index = max(0, AppState.link-index - 1);
+        }
+        // (in sight)
+        let y = AppState.link-index * root.row-h;
+        if (y < -list.content-y) {
+            list.content-y = -y;
+        } else if (y + root.row-h > list.height - list.content-y) {
+            list.content-y = list.height - y - root.row-h;
+        }
+    }
+    init => {
+        if (root.many && !Theme.phone) { field.grab(); } else { keys.focus(); }
+    }
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return) {
+                AppState.link-app-pick(AppState.link-index);
+            } else if (e.text == "j" || e.text == Key.DownArrow || e.text == Key.Tab) {
+                root.step("down");
+            } else if (e.text == "k" || e.text == Key.UpArrow || e.text == Key.Backtab) {
+                root.step("up");
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        ll := VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: root.setting ? "Links to " + AppState.link-site : "Open with";
+                        overflow: elide;
+                        color: Theme.text;
+                        font-size: Theme.fs-lg;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.setting ? "Pick what they open in." : AppState.link-url;
+                        overflow: elide;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-sm;
+                    }
+                }
+                IconButton {
+                    icon: Icons.x;
+                    size: 30px;
+                    icon-size: 15px;
+                    clicked => { AppState.show-link-apps = false; }
+                }
+            }
+            // (with its own gap below, so none is left while there are too few to search)
+            VerticalLayout {
+                Rectangle {
+                    height: root.many ? 50px : 0px;
+                    field := SearchField {
+                        visible: root.many;
+                        y: 0px;
+                        height: 38px;
+                        placeholder: "Search apps";
+                        arrows-out: true;
+                        edited(t) => { AppState.link-app-search(t); }
+                        accepted => { AppState.link-app-pick(AppState.link-index); }
+                        escape => { AppState.show-link-apps = false; }
+                        arrow(a) => { root.step(a); }
+                    }
+                }
+                if AppState.link-apps.length == 0: Text {
+                    height: 60px;
+                    text: "No app is called that";
+                    color: Theme.text-faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                list := SoftScroll {
+                    height: min(AppState.link-apps.length * root.row-h, root.list-max);
+                    content-height: AppState.link-apps.length * root.row-h;
+                    VerticalLayout {
+                        for a[i] in AppState.link-apps: Rectangle {
+                            height: root.row-h;
+                            border-radius: Theme.r-sm + 2px;
+                            background: i == AppState.link-index && !AppState.touch ? Theme.accent.with-alpha(0.14) : (ata.has-hover ? Theme.hover : transparent);
+                            ata := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.link-app-pick(i); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 10px;
+                                spacing: 12px;
+                                Rectangle {
+                                    width: 34px;
+                                    property <image> own: AppState.link-app-icon(a.icon);
+                                    if self.own.width > 0: Image {
+                                        width: 34px;
+                                        height: 34px;
+                                        source: parent.own;
+                                    }
+                                    if self.own.width == 0: Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: Theme.r-sm;
+                                        background: Theme.hover-strong;
+                                        Image {
+                                            source: a.id == "file" ? Icons.folder : a.id == "ask" ? Icons.refresh : a.id == "system" ? Icons.globe : Icons.link;
+                                            width: 16px;
+                                            height: 16px;
+                                            colorize: Theme.text-muted;
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: a.name;
+                                        color: Theme.text;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    if a.about != "": Text {
+                                        text: a.about;
+                                        color: Theme.text-faint;
+                                        font-size: Theme.fs-xs;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.setting: HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Always for " + AppState.link-site;
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.link-always;
+                    toggled(on) => { AppState.link-always = on; }
+                }
+            }
+        }
+    }
+}
+
 export component ForwardDialog inherits Glass {
     transform-scale: root.pop;
     popup: true;

@@ -203,6 +203,10 @@ pub struct Prefs {
     pub emoji_tone: String,
     /// photos are sent without where and when they were taken
     pub strip_photos: bool,
+    /// Web links without a rule: "system", "first" (asked once for a site) or "always" (asked).
+    pub link_mode: String,
+    /// The sites whose links have an app (src/linkapps.rs).
+    pub link_rules: Vec<crate::linkapps::Rule>,
     /// Cloud share links: 0 plain, 1 looked up when clicked, 2 at once.
     pub cloud_links: i32,
     /// Clouds whose links load at once even when links load when clicked (space separated).
@@ -378,6 +382,8 @@ impl Default for Prefs {
             strip_photos: true,
             emoji_tone: String::new(),
             link_previews: true,
+            link_mode: crate::linkapps::MODE.into(),
+            link_rules: Vec::new(),
             cloud_links: 1,
             cloud_hosts: String::new(),
             chat_previews: true,
@@ -578,6 +584,10 @@ impl Prefs {
             put("cloud_hosts", self.cloud_hosts.clone());
             put("chat_previews", self.chat_previews.to_string());
             if local {
+                put("link_mode", self.link_mode.clone());
+                for r in &self.link_rules {
+                    put(&format!("link_app.{}", r.site), format!("{}\t{}", r.app, r.name));
+                }
                 put("keep_rooms", self.keep_rooms.to_string());
                 put("only_unread", self.only_unread.to_string());
                 put("share_order", self.tell_order.to_string());
@@ -891,6 +901,11 @@ impl Prefs {
                     }
                 }
                 "link_previews" => self.link_previews = b,
+                "link_mode" if matches!(v.as_str(), "system" | "first" | "always") => self.link_mode = v,
+                _ if k.starts_with("link_app.") => {
+                    let (app, name) = v.split_once('\t').unwrap_or((&v, ""));
+                    self.link_rules.push(crate::linkapps::Rule { site: k["link_app.".len()..].into(), app: app.into(), name: name.into() });
+                }
                 "emoji_tone" => self.emoji_tone = v.clone(),
                 "strip_photos" => self.strip_photos = b,
                 "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),

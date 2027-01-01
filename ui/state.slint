@@ -789,6 +789,20 @@ export struct SwitcherItem {
     unread: bool,
 }
 
+// an app a link can open in (src/linkapps.rs), or what else can be picked for it
+export struct LinkApp {
+    id: string,
+    name: string,
+    about: string,
+    icon: string,         // its file, see AppState.link-app-icon
+}
+
+// a site whose links have an app of their own
+export struct LinkRule {
+    site: string,
+    app: string,
+}
+
 // a chat a message can be forwarded to (the Forward dialog)
 export struct ForwardTarget {
     name: string,
@@ -1831,7 +1845,7 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-checks || show-gallery || show-welcome || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit || show-keys;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-link-apps || show-room || show-new-room || show-new-poll || show-text-edit || show-keys;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
     in-out property <bool> show-room;
@@ -1858,6 +1872,24 @@ export global AppState {
     in-out property <int> new-room-account;
     callback open-new-room(space: bool);
     callback create-room(name: string, topic: string, join: string, encrypted: bool);
+    // Which app links open in (src/linkapps.rs). Without a rule for its site: "system", "first"
+    // (asked once for each site) or "always" (asked)
+    in-out property <string> link-mode: "system";
+    in-out property <[LinkRule]> link-rules;
+    callback link-rule-for(site: string) -> bool;
+    callback link-rule-forget(site: string);
+    // the picker: where the link goes ("": only the site's rule is picked), what there is to pick
+    // (link-count: before a search), and whether that stays so for the site
+    in-out property <bool> show-link-apps;
+    in-out property <string> link-site;
+    in-out property <string> link-url;
+    in-out property <[LinkApp]> link-apps;
+    in-out property <int> link-count;
+    in-out property <int> link-index;
+    in-out property <bool> link-always;
+    callback link-app-search(string);
+    callback link-app-pick(int);
+    pure callback link-app-icon(string) -> image;
     // Forward: message forward-msg to the chats picked in forward-targets (the ones the search
     // shows; forward-picked counts all picked), with an optional message
     in-out property <bool> show-forward;
