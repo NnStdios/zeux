@@ -46,6 +46,7 @@ pub fn forget(ui: &AppWindow) {
     ASKED.set(ASKED.get() + 1);
     FOUND.take();
     s.set_login_fill_busy(false);
+    s.set_login_fill_note("".into());
     s.set_login_found(Default::default());
     s.set_login_filled(Default::default());
 }
@@ -74,17 +75,31 @@ pub fn ask(ui: &AppWindow, protocol: &str, server: &str, user: &str) {
     });
 }
 
+/// Says what to answer when KeePassXC wants a name for Zeux, which it does once.
+#[cfg(not(target_os = "android"))]
+fn naming(ui: &AppWindow) -> impl Fn() + Send + 'static {
+    let (weak, me) = (ui.as_weak(), ASKED.get());
+    move || {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if ASKED.get() == me {
+                ui.global::<AppState>().set_login_fill_note("KeePassXC asks for a name, only this once: type zeux there.".into());
+            }
+        });
+    }
+}
+
 /// Asks KeePassXC off the UI thread (it may be asking the user), then goes on there.
 #[cfg(not(target_os = "android"))]
 fn find(ui: &AppWindow, sites: Vec<String>, then: impl FnOnce(&AppWindow, crate::keepass::Result<Vec<Login>>) + Send + 'static) {
     forget(ui);
     ui.global::<AppState>().set_login_fill_busy(true);
-    let (weak, me) = (ui.as_weak(), ASKED.get());
+    let (weak, me, naming) = (ui.as_weak(), ASKED.get(), naming(ui));
     std::thread::spawn(move || {
-        let found = crate::keepass::logins(&sites);
+        let found = crate::keepass::logins(&sites, &naming);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if ASKED.get() == me {
                 ui.global::<AppState>().set_login_fill_busy(false);
+                ui.global::<AppState>().set_login_fill_note("".into());
                 then(&ui, found);
             }
         });
@@ -193,12 +208,13 @@ pub fn find_key(ui: &AppWindow, user: String, server: &str, then: impl FnOnce(&A
 #[cfg(not(target_os = "android"))]
 pub fn keep_key(ui: &AppWindow, user: String, server: &str, key: String) {
     let Some(site) = places(&user, server).into_iter().next() else { return };
-    let weak = ui.as_weak();
+    let (weak, naming) = (ui.as_weak(), naming(ui));
     ui.global::<AppState>().set_login_fill_busy(true);
     std::thread::spawn(move || {
-        let done = crate::keepass::save(&site, &format!("{user} {RECOVERY}"), key.trim());
+        let done = crate::keepass::save(&site, &format!("{user} {RECOVERY}"), key.trim(), &naming);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.global::<AppState>().set_login_fill_busy(false);
+            ui.global::<AppState>().set_login_fill_note("".into());
             crate::features::toast(&ui, &done.map_or_else(|why| why, |()| "The recovery key is in KeePassXC".into()));
         });
     });

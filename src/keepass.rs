@@ -104,7 +104,8 @@ fn write_known(all: &[Known]) -> std::io::Result<()> {
 fn refusal(code: &str, text: &str) -> String {
     match code {
         "1" => "The database in KeePassXC is locked: unlock it there, then try again.".into(),
-        "6" => "KeePassXC was told no.".into(),
+        // (the user closed its window, or said no there)
+        "6" => "Cancelled in KeePassXC.".into(),
         "15" => "KeePassXC has no entry for this server (it looks at an entry's URL).".into(),
         _ if !text.is_empty() => format!("KeePassXC: {text}"),
         _ => "KeePassXC refused.".into(),
@@ -217,8 +218,9 @@ impl Talk {
         }
     }
 
-    /// Known to the open database: from before, or now, with the user's yes.
-    fn introduce(&mut self) -> Result<Known> {
+    /// Known to the open database: from before, or now, with the user's yes. KeePassXC then wants
+    /// a name for Zeux, and takes none from us: `naming` is called before it asks.
+    fn introduce(&mut self, naming: &dyn Fn()) -> Result<Known> {
         let hash = match self.ask("get-databasehash", json!({})) {
             Ok(v) => text_of(&v["hash"]),
             Err((_, e)) => return Err(e),
@@ -231,6 +233,7 @@ impl Talk {
         }
         // (the key it knows Zeux by from now on; the secret half is never asked for)
         let key = B64.encode(SecretKey::generate(&mut OsRng).public_key().as_bytes());
+        naming();
         let v = self.ask("associate", json!({"key": B64.encode(self.own.as_bytes()), "idKey": key})).map_err(|e| e.1)?;
         let new = Known { hash: hash.clone(), id: text_of(&v["id"]), key };
         if new.id.is_empty() {
@@ -255,10 +258,10 @@ fn login(v: &Value) -> Login {
 }
 
 /// The entries for the first of these sites that has any. Waits for the user, so not on the UI
-/// thread.
-pub fn logins(sites: &[String]) -> Result<Vec<Login>> {
+/// thread. `naming`: KeePassXC is about to ask for a name for Zeux.
+pub fn logins(sites: &[String], naming: &dyn Fn()) -> Result<Vec<Login>> {
     let mut talk = Talk::start(connect()?)?;
-    let me = talk.introduce()?;
+    let me = talk.introduce(naming)?;
     let mut why = refusal("15", "");
     for site in sites {
         match talk.ask("get-logins", json!({"url": site, "submitUrl": site, "keys": [{"id": me.id, "key": me.key}]})) {
@@ -276,9 +279,9 @@ pub fn logins(sites: &[String]) -> Result<Vec<Login>> {
 }
 
 /// Puts a new entry for `site` into the open database. Not on the UI thread either.
-pub fn save(site: &str, user: &str, password: &str) -> Result<()> {
+pub fn save(site: &str, user: &str, password: &str, naming: &dyn Fn()) -> Result<()> {
     let mut talk = Talk::start(connect()?)?;
-    let me = talk.introduce()?;
+    let me = talk.introduce(naming)?;
     talk.ask("set-login", json!({"url": site, "submitUrl": site, "id": me.id, "login": user, "password": password, "group": "", "groupUuid": "", "uuid": ""})).map(drop).map_err(|e| e.1)
 }
 

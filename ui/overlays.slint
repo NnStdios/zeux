@@ -518,6 +518,13 @@ export component AddAccountModal inherits Glass {
                     clicked => { AppState.login-fill-ask(root.p, root.server, root.handle); }
                 }
             }
+            if AppState.login-fill-note != "": Text {
+                min-width: 0px;
+                text: AppState.login-fill-note;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
             if AppState.login-found.length > 0: Rectangle {
                 height: min(AppState.login-found.length, 4) * 34px + 8px;
                 border-radius: Theme.r-lg;

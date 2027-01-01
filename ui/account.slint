@@ -331,6 +331,11 @@ export component AccountDialog inherits Glass {
                 }
             }
 
+            if (step == "verify" || step == "key") && AppState.login-fill-note != "": Line {
+                text: AppState.login-fill-note;
+                color: Theme.text;
+            }
+
             if step == "incoming": VerticalLayout {
                 spacing: 10px;
                 Line { text: AppState.e2ee-text + " You'll compare emoji on both screens."; }
