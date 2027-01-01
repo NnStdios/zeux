@@ -2082,6 +2082,10 @@ export global AppState {
     // a waiting file, looked at before it's sent (click its tile)
     callback open-pending(int);
     in-out property <bool> show-upload;
+    // it's looked at in the picture viewer or the player (upload-index, upload-file and what it
+    // can be turned into are about it)
+    in-out property <bool> viewer-upload;
+    in-out property <bool> player-upload;
     in-out property <int> upload-index;
     in-out property <PendingFile> upload-file;
     in-out property <string> upload-kind; // image | video | audio | file

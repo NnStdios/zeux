@@ -1445,6 +1445,7 @@ fn show_picture(app: &mut App, ui: &AppWindow, i: usize) {
     }
     let s = st(ui);
     VIEWING.with(|v| *v.borrow_mut() = m.id.to_string());
+    s.set_viewer_upload(false);
     s.set_viewer_saving(m.saving);
     s.set_viewer_prev(picture_near(app, i, -1).is_some());
     s.set_viewer_next(picture_near(app, i, 1).is_some());
@@ -2960,6 +2961,9 @@ pub fn wire(win: &AppWindow) {
     s.on_open_image(|i| with_app(|app, ui| show_picture(app, ui, i.max(0) as usize)));
     s.on_image_step(|dir| {
         with_app(|app, ui| {
+            if st(ui).get_viewer_upload() {
+                return crate::backend::step_pending(app, ui, dir);
+            }
             let Some(at) = VIEWING.with(|v| app.messages.iter().position(|m| m.id.as_str() == v.borrow().as_str())) else { return };
             if let Some(j) = picture_near(app, at, dir) {
                 show_picture(app, ui, j);

@@ -1342,6 +1342,8 @@ fn start_with(ui: &AppWindow, src: Source) -> bool {
     }
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
+    // (`preview_pending` says so after)
+    st.set_player_upload(false);
     st.set_player_message(message);
     st.set_player_link(link);
     st.set_player_url(if link { what.into() } else { Default::default() });

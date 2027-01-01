@@ -659,7 +659,9 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
         // the picture viewer
         "viewer" => {
             items.push(icon(item("vw:copy", "Copy picture"), "copy"));
-            items.push(icon(item("vw:save", "Save picture as…"), "download"));
+            if !s.get_viewer_upload() {
+                items.push(icon(item("vw:save", "Save picture as…"), "download"));
+            }
             if s.get_viewer_has_link() {
                 items.push(icon(item("vw:link", "Copy link to message"), "link"));
             }

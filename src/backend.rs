@@ -5558,6 +5558,7 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
     if what == "view" {
         // the small one at once, the whole one when it's here
         let s = st(ui);
+        s.set_viewer_upload(false);
         s.set_viewer_image(avatar_of(key));
         // a moving one plays with its small frames until the whole file's are here
         let an = avatar_anim(key);
@@ -5876,13 +5877,23 @@ pub fn remove_pending(app: &mut App, ui: &AppWindow, i: usize) {
     show_pending(app, ui);
 }
 
-/// A waiting file's preview: the picture (bigger), what it's sent as.
+/// A waiting file looked at: a picture in the viewer, a video or a sound in the player, each with
+/// what it can be sent as; anything else in a small dialog.
 pub fn preview_pending(app: &mut App, ui: &AppWindow, i: usize) {
     let Some(k) = open_key(app) else { return };
     let Some(f) = with_net(|n| n.pending.get(&k).and_then(|v| v.get(i).cloned())).flatten() else { return };
     let s = st(ui);
     s.set_upload_index(i as i32);
     s.set_upload_file(pending_row(&f));
+    if viewable(&f.name) {
+        return view_pending(app, ui, &k, i, &f);
+    }
+    if matches!(kind_of(&f.name), "video" | "audio") && crate::player::available() {
+        show_options(ui, &f);
+        crate::player::play_file(ui, &f.path);
+        s.set_player_upload(s.get_show_player());
+        return;
+    }
     s.set_upload_kind(kind_of(&f.name).into());
     s.set_upload_note("".into());
     s.set_upload_has_image(false);
@@ -5913,6 +5924,96 @@ pub fn preview_pending(app: &mut App, ui: &AppWindow, i: usize) {
                 }
             });
         });
+    }
+}
+
+fn viewable(name: &str) -> bool {
+    core::media::can_decode(core::media::mime_of_name(name))
+}
+
+/// A waiting picture in the viewer: its thumbnail at once, stretched to the size of the whole one,
+/// which is read off the UI thread; a moving one plays once its frames are there.
+fn view_pending(app: &App, ui: &AppWindow, key: &(String, String), i: usize, f: &PendingUpload) {
+    let s = st(ui);
+    show_options(ui, f);
+    with_net(|n| {
+        n.pics.viewer = None;
+        n.pics.viewing = None;
+        n.viewer_avatar = None;
+    });
+    s.set_viewer_upload(true);
+    s.set_viewer_saving(false);
+    s.set_viewer_has_link(false);
+    s.set_viewer_prev(pending_near(app, i, -1).is_some());
+    s.set_viewer_next(pending_near(app, i, 1).is_some());
+    s.set_viewer_title(format!("{} · {}", f.name, f.size).into());
+    s.set_viewer_image(f.thumb.clone().unwrap_or_default());
+    s.set_viewer_frames(ModelRc::default());
+    s.set_viewer_w(0);
+    s.set_viewer_h(0);
+    s.set_viewer_loading(true);
+    s.set_show_image(true);
+    let (path, key) = (f.path.clone(), key.clone());
+    // (the viewer may be closed, or at another picture, by the time it's read)
+    let still_there = move |path: &str| {
+        let ui = crate::ui();
+        let s = st(&ui);
+        let at = s.get_upload_index().max(0) as usize;
+        s.get_show_image() && s.get_viewer_upload() && with_net(|n| n.pending.get(&key).and_then(|v| v.get(at)).is_some_and(|f| f.path == path)).unwrap_or(false)
+    };
+    std::thread::spawn(move || {
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        let pic = core::media::decode(&bytes, 4096);
+        let (moves, whole) = (core::media::is_animated(&bytes), path.clone());
+        let there = still_there.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if !there(&whole) {
+                return;
+            }
+            let ui = crate::ui();
+            let s = st(&ui);
+            match pic {
+                Ok(p) => {
+                    s.set_viewer_image(to_image(&p));
+                    s.set_viewer_w(p.width as i32);
+                    s.set_viewer_h(p.height as i32);
+                }
+                Err(e) => toast(&ui, &format!("Couldn't show it: {e}")),
+            }
+            s.set_viewer_loading(moves);
+        });
+        if !moves {
+            return;
+        }
+        let anim = core::media::decode_animation(&bytes, 1600);
+        let _ = slint::invoke_from_event_loop(move || {
+            if !still_there(&path) {
+                return;
+            }
+            let ui = crate::ui();
+            let s = st(&ui);
+            if let Some(a) = anim {
+                let (ms, frames) = anim_frames(&a);
+                s.set_viewer_frame_ms(ms as i32);
+                s.set_viewer_frames(model(frames));
+            }
+            s.set_viewer_loading(false);
+        });
+    });
+}
+
+/// The waiting picture before (`dir` < 0) or after the one at `at`.
+fn pending_near(app: &App, at: usize, dir: i32) -> Option<usize> {
+    let key = open_key(app)?;
+    let names: Vec<String> = with_net(|n| n.pending.get(&key).map(|v| v.iter().map(|f| f.name.clone()).collect())).flatten()?;
+    let pic = |j: &usize| viewable(&names[*j]);
+    if dir < 0 { (0..at.min(names.len())).rev().find(pic) } else { (at + 1..names.len()).find(pic) }
+}
+
+/// The viewer's way from one waiting picture to the next.
+pub fn step_pending(app: &mut App, ui: &AppWindow, dir: i32) {
+    if let Some(i) = pending_near(app, st(ui).get_upload_index().max(0) as usize, dir) {
+        preview_pending(app, ui, i);
     }
 }
 
