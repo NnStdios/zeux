@@ -17,7 +17,7 @@ use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 // ------------------------------------------------------------------ libmpv
@@ -233,10 +233,13 @@ impl H {
 
 // A phone's upright video is stored lying on its side, with a note to turn it. mpv's software
 // renderer doesn't turn, and reads past the picture's end where the note says a quarter turn: Zeux
-// ended with it. So a filter turns it before that, and another takes the note off.
+// ended with it. So a filter turns it before that, and another takes the note off. The libmpv that
+// comes with the Android app has no such filters (its FFmpeg is built without any, and a video
+// with one that can't be made shows no picture at all): Zeux turns the drawn picture there.
 
 const NO_NOTE: &str = "@zeux-note:format=rotate=0";
 const TURN: &str = "@zeux-turn";
+const TURNS_ITSELF: bool = cfg!(target_os = "android");
 
 /// The filter that turns a picture by so many degrees clockwise. (mpv's own window does other
 /// angles only with a graphics card's renderer.)
@@ -249,12 +252,42 @@ fn turned(degrees: i64) -> Option<&'static str> {
     }
 }
 
-fn turn(a: &Api, h: H, degrees: i64) {
+fn turn(a: &Api, h: H, shared: &Shared, degrees: i64) {
+    if TURNS_ITSELF {
+        shared.turned.store(quarters(degrees), Ordering::Release);
+        return;
+    }
     match turned(degrees) {
         Some(f) => h.cmd(a, &["vf", "add", &format!("{TURN}:lavfi=[{f}]")]),
         // (mpv warns when there's none to take out)
         None => h.get(a, "vf").contains(&TURN[1..]) && h.cmd(a, &["vf", "remove", TURN]),
     };
+}
+
+/// So many degrees clockwise, as quarter turns (0 to 3); another angle isn't one.
+fn quarters(degrees: i64) -> u32 {
+    if degrees % 90 == 0 { (degrees.rem_euclid(360) / 90) as u32 } else { 0 }
+}
+
+/// `from` (`w` × `h` pixels), turned clockwise by so many quarters, into `to`. A square at a time:
+/// a column of a large picture is spread over the whole of memory.
+fn turn_picture(from: &[[u8; 4]], w: usize, h: usize, quarters: u32, to: &mut [[u8; 4]]) {
+    const SQUARE: usize = 32;
+    for y0 in (0..h).step_by(SQUARE) {
+        for x0 in (0..w).step_by(SQUARE) {
+            for y in y0..(y0 + SQUARE).min(h) {
+                for x in x0..(x0 + SQUARE).min(w) {
+                    let at = match quarters {
+                        1 => x * h + (h - 1 - y),
+                        2 => (h - 1 - y) * w + (w - 1 - x),
+                        3 => (w - 1 - x) * h + y,
+                        _ => y * w + x,
+                    };
+                    to[at] = from[y * w + x];
+                }
+            }
+        }
+    }
 }
 
 /// How the video of the file that's about to play is to be turned: what it says itself, and what the
@@ -321,6 +354,8 @@ struct Shared {
     frame_canvas: AtomicBool,
     /// its picture isn't turned yet: mpv's renderer would read past its end
     on_its_side: AtomicBool,
+    /// the quarter turns Zeux itself makes with what mpv draws (`TURNS_ITSELF`)
+    turned: AtomicU32,
     quit: AtomicBool,
 }
 
@@ -367,6 +402,14 @@ fn pack(w: u32, h: u32) -> u64 {
 
 fn unpack(v: u64) -> (u32, u32) {
     ((v >> 32) as u32, v as u32)
+}
+
+impl Shared {
+    /// The video's size as it's seen.
+    fn size(&self) -> (u32, u32) {
+        let (w, h) = unpack(self.video.load(Ordering::Acquire));
+        if self.turned.load(Ordering::Acquire) % 2 == 1 { (h, w) } else { (w, h) }
+    }
 }
 
 struct Player {
@@ -438,7 +481,7 @@ fn post(shared: &Arc<Shared>) {
         let st = ui.global::<AppState>();
         // (the video's own shape: a frame's is rounded to whole pixels, and a box made to fit that
         // would change the next frame's, back and forth)
-        let (vw, vh) = unpack(s.video.load(Ordering::Acquire));
+        let (vw, vh) = s.size();
         if vw > 0 && vh > 0 {
             st.set_player_aspect(vw as f32 / vh as f32);
         }
@@ -608,7 +651,8 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         if shared.on_its_side.load(Ordering::Acquire) {
             continue;
         }
-        let (mut vw, mut vh) = unpack(shared.video.load(Ordering::Acquire));
+        let quarters = shared.turned.load(Ordering::Acquire);
+        let (mut vw, mut vh) = shared.size();
         let (aw, ah) = unpack(shared.area.load(Ordering::Acquire));
         // no video (a sound without a cover): mpv's window at the view's size
         let see_through = shared.canvas.load(Ordering::Acquire) && !shared.has_video.load(Ordering::Acquire);
@@ -625,15 +669,17 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         let th = ((f64::from(vh) * scale).round() as u32).max(2) & !1;
         // an upright one leaves room beside it: what mpv writes over it (Tachytome's menus) gets
         // some of that, up to a square, instead of breaking its lines within the picture
-        let tw = if tw < th { th.min(aw & !1).max(tw) } else { tw };
+        let tw = if tw < th && quarters == 0 { th.min(aw & !1).max(tw) } else { tw };
         // a new frame, or the paused one at a new size
         if flags & RENDER_UPDATE_FRAME == 0 && (tw, th) == last_size {
             continue;
         }
         last_size = (tw, th);
-        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(tw, th);
-        let mut size = [tw as c_int, th as c_int];
-        let mut stride: usize = tw as usize * 4;
+        // (as mpv draws it: still on its side)
+        let (dw, dh) = if quarters % 2 == 1 { (th, tw) } else { (tw, th) };
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(dw, dh);
+        let mut size = [dw as c_int, dh as c_int];
+        let mut stride: usize = dw as usize * 4;
         let bytes = buf.make_mut_bytes();
         let mut params = [
             RenderParam { kind: RENDER_PARAM_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
@@ -662,6 +708,11 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
             for px in bytes.chunks_exact_mut(4) {
                 px[3] = 255;
             }
+        }
+        if quarters != 0 {
+            let mut upright = SharedPixelBuffer::<Rgba8Pixel>::new(tw, th);
+            turn_picture(buf.as_bytes().as_chunks().0, dw as usize, dh as usize, quarters, upright.make_mut_bytes().as_chunks_mut().0);
+            buf = upright;
         }
         shared.frame_canvas.store(see_through, Ordering::Release);
         shared.drawn.store(pack(tw, th), Ordering::Release);
@@ -705,7 +756,7 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
     loop {
         let ev = unsafe { &*(a.wait_event)(h.0, 1.0) };
         if ev.event_id == EVENT_HOOK && !ev.data.is_null() {
-            turn(a, h, turn_of(a, h));
+            turn(a, h, &shared, turn_of(a, h));
             unsafe { (a.hook_continue)(h.0, (*(ev.data as *const MpvEventHook)).id) };
             continue;
         }
@@ -820,7 +871,11 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                     "video-params/rotate" if p.format == FORMAT_INT64 => {
                         let degrees = int();
                         drop(s);
-                        turn(a, h, degrees);
+                        // (by Zeux: the video's own turn is in `turned` since before it played, and
+                        // the note is off what is decoded)
+                        if !TURNS_ITSELF {
+                            turn(a, h, &shared, degrees);
+                        }
                         continue;
                     }
                     // (the user's config took Zeux's filters out)
@@ -1938,6 +1993,23 @@ mod tests {
     #[test]
     fn pictures_on_their_side() {
         assert_eq!([0, 90, 180, 270, 360, -90, 45].map(turned), [None, Some("transpose=clock"), Some("hflip,vflip"), Some("transpose=cclock"), None, Some("transpose=cclock"), None]);
+    }
+
+    #[test]
+    fn a_picture_turned_by_hand() {
+        // 1 2 3
+        // 4 5 6
+        let from = [1, 2, 3, 4, 5, 6].map(|v| [v; 4]);
+        let turned = |q| {
+            let mut to = [[0; 4]; 6];
+            turn_picture(&from, 3, 2, q, &mut to);
+            to.map(|p| p[0])
+        };
+        assert_eq!(turned(0), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(turned(1), [4, 1, 5, 2, 6, 3]);
+        assert_eq!(turned(2), [6, 5, 4, 3, 2, 1]);
+        assert_eq!(turned(3), [3, 6, 2, 5, 1, 4]);
+        assert_eq!([0, 90, 180, 270, -90, 450, 45].map(quarters), [0, 1, 2, 3, 3, 1, 0]);
     }
 
     #[test]
