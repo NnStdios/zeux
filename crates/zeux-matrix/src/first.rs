@@ -6,7 +6,7 @@
 //! It asks for no encryption data and no messages to this device: those have one reader, the
 //! ordinary sync. A server without sliding sync shows the rooms when the first sync comes.
 
-use matrix_sdk::ruma::api::client::sync::sync_events::msc4186::request::{AccountData, ListFilters};
+use matrix_sdk::ruma::api::client::sync::sync_events::msc4186::request::{AccountData, ListFilters, Receipts};
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::room::RoomType;
 use matrix_sdk::store::StateStoreDataKey;
@@ -62,7 +62,10 @@ async fn fetch(client: &Client, tx: &mpsc::UnboundedSender<()>, stop: &AtomicBoo
     let rooms = SlidingSyncList::builder("rooms").sync_mode(SlidingSyncMode::new_growing(PIECE)).timeline_limit(1).required_state(state());
     let mut data = AccountData::default();
     data.enabled = Some(true);
-    let sync = client.sliding_sync("zeux-first")?.version(version).with_account_data_extension(data).add_list(spaces).add_list(rooms).build().await?;
+    // (what you have read already)
+    let mut read = Receipts::default();
+    read.enabled = Some(true);
+    let sync = client.sliding_sync("zeux-first")?.version(version).with_account_data_extension(data).with_receipt_extension(read).add_list(spaces).add_list(rooms).build().await?;
     let mut answers = std::pin::pin!(sync.sync());
     while let Some(r) = answers.next().await {
         let came = r?;

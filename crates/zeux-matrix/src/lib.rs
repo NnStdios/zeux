@@ -428,6 +428,7 @@ struct Account {
     last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
     /// The order last told (Cinny's or Element's): told again only when it changes.
     last_order: Option<Vec<zeux_core::OrderItem>>,
+    marks: Marks,
     /// Rooms already checked by `repair_dms`.
     dm_checked: HashSet<OwnedRoomId>,
     /// DMs started in this run that the account's `m.direct` doesn't list yet.
@@ -489,7 +490,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: Default::default(), checks: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, marks: Marks::default(), dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: Default::default(), checks: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -2111,7 +2112,7 @@ impl Account {
         self.publish_invites().await;
         let notif = self.notifications().await;
         self.follow_rooms().await;
-        let (servers, dms) = rooms_snapshot(&self.client, &notif, &self.last_msg, &self.starting).await;
+        let (servers, dms) = rooms_snapshot(&self.client, &notif, &self.last_msg, &self.starting, &self.marks).await;
         if self.last_servers.is_none() && std::env::var_os("ZEUX_DEBUG_ROOMS").is_some() {
             debug_rooms(&self.client, &self.ctx.dir.join("rooms.log")).await;
         }
@@ -2236,7 +2237,7 @@ struct Started {
 /// until then it would be a group in "Other rooms", and be opened there, only to move away.
 type Starting = Arc<std::sync::Mutex<Vec<Started>>>;
 
-fn lock(s: &Starting) -> std::sync::MutexGuard<'_, Vec<Started>> {
+fn lock<T>(s: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -3642,7 +3643,77 @@ fn room_ts(room: &Room, seen: &HashMap<OwnedRoomId, u64>) -> u64 {
     latest.max(seen.get(room.room_id()).copied().unwrap_or(0))
 }
 
-async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &HashMap<OwnedRoomId, u64>, starting: &Starting) -> (Vec<ServerInfo>, Vec<DmInfo>) {
+/// When the events you have read up to were sent, where the chat's cache doesn't have them (0:
+/// being asked for).
+type Marks = Arc<std::sync::Mutex<HashMap<OwnedEventId, u64>>>;
+
+/// Whether a message makes a room unread: matrix-sdk's own rule.
+fn counts_unread(e: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>, me: &UserId) -> bool {
+    if e.get_field::<OwnedUserId>("sender").ok().flatten().as_deref() == Some(me) {
+        return false;
+    }
+    let kind = e.get_field::<String>("type").ok().flatten().unwrap_or_default();
+    if !matches!(kind.as_str(), "m.room.message" | "m.room.encrypted" | "m.sticker" | "m.message" | "m.poll.start" | "org.matrix.msc3381.poll.start" | "m.poll.end" | "org.matrix.msc3381.poll.end") {
+        return false;
+    }
+    let content = e.get_field::<serde_json::Value>("content").ok().flatten().unwrap_or_default();
+    let taken_back = content.as_object().is_none_or(|c| c.is_empty());
+    !taken_back && content.pointer("/m.relates_to/rel_type").and_then(|v| v.as_str()) != Some("m.replace")
+}
+
+/// A room matrix-sdk counts as unread that you have read on another device: a receipt or the read
+/// marker there is at its last message, or after it. (It counts from the receipts that came while
+/// it was looking, and only if it has their event: on a device you just signed in on, a chat read
+/// long ago stayed unread, and reading it again there is no news to the server.)
+async fn read_elsewhere(room: &Room, marks: &Marks) -> bool {
+    use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
+    let me = room.own_user_id();
+    let mut read: Vec<OwnedEventId> = read_to(room, None).await.into_iter().collect();
+    for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
+        for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+            if let Ok(Some((id, _))) = room.load_user_receipt(kind.clone(), &thread, me).await {
+                read.push(id);
+            }
+        }
+    }
+    if read.is_empty() {
+        return false;
+    }
+    let client = room.client();
+    let Some(caches) = client.event_cache() else { return false };
+    let Ok((cache, _keep)) = caches.room(room.room_id()).await else { return false };
+    // from the newest back: one you've read (`None`), or a message that would be unread
+    let last = cache.rfind_map_event_in_memory_by(|e| {
+        if e.event_id().is_some_and(|id| read.iter().any(|r| *r == id)) {
+            return Some(None);
+        }
+        counts_unread(e.raw(), me).then(|| Some(e.raw().get_field::<u64>("origin_server_ts").ok().flatten().unwrap_or(u64::MAX)))
+    });
+    let at = match last.await {
+        Ok(Some(None)) => return true,
+        Ok(Some(Some(at))) => at,
+        _ => return false,
+    };
+    for id in read {
+        match lock(marks).get(&id) {
+            Some(t) if *t >= at => return true,
+            Some(_) => continue,
+            None => {}
+        }
+        // (the list is made again with the next sync)
+        lock(marks).insert(id.clone(), 0);
+        let (room, marks) = (room.clone(), marks.clone());
+        tokio::spawn(async move {
+            if let Ok(e) = room.load_or_fetch_event(&id, None).await {
+                let t = e.raw().get_field::<u64>("origin_server_ts").ok().flatten().unwrap_or(0);
+                lock(&marks).insert(id, t);
+            }
+        });
+    }
+    false
+}
+
+async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &HashMap<OwnedRoomId, u64>, starting: &Starting, marks: &Marks) -> (Vec<ServerInfo>, Vec<DmInfo>) {
     let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
     let mut dms = Vec::new();
     let mut joined = client.joined_rooms();
@@ -3694,11 +3765,15 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
     joined.retain(|r| !disowned.contains(r.room_id()));
     for room in joined {
         let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string());
-        let counts = room.unread_notification_counts();
+        let mut counts = room.unread_notification_counts();
+        let mut messages = room.num_unread_messages();
+        if (counts.notification_count > 0 || messages > 0) && !room.is_marked_unread() && read_elsewhere(&room, marks).await {
+            (counts, messages) = (Default::default(), 0);
+        }
         let mode = notif.get_user_defined_room_notification_mode(room.room_id()).await;
         let muted = mode == Some(RoomNotificationMode::Mute);
         let mentions_only = mode == Some(RoomNotificationMode::MentionsAndKeywordsOnly);
-        let unread = !muted && (counts.notification_count > 0 || room.num_unread_messages() > 0 || room.is_marked_unread());
+        let unread = !muted && (counts.notification_count > 0 || messages > 0 || room.is_marked_unread());
         let mentions = counts.highlight_count as u32;
         // the other person, when it's a DM
         let with: Option<String> = match room.is_direct().await.unwrap_or(false) {
@@ -3752,7 +3827,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 avatar: room.avatar_url().map(|u| u.to_string()).unwrap_or_default(),
                 topic: room.topic().unwrap_or_default(),
                 unread,
-                count: room.num_unread_messages() as u32,
+                count: messages as u32,
                 mentions,
                 preview: if is_space { String::new() } else { latest_line(&room).await },
                 last_event: if is_space { String::new() } else { latest_id(&room) },
