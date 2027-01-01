@@ -2797,7 +2797,7 @@ component PlayerWindowButtons inherits HorizontalLayout {
         clicked => { AppState.player-cmd("inline", 1); }
     }
     if !AppState.player-fullscreen && !Theme.phone: PlayerButton {
-        icon: AppState.player-mode == 0 ? Icons.maximize : Icons.restore;
+        icon: AppState.player-mode == 0 ? Icons.fill-window : Icons.restore;
         clicked => { AppState.player-cmd("mode", AppState.player-mode == 0 ? 1 : 0); }
     }
     if !root.hand: PlayerButton {
@@ -3687,7 +3687,7 @@ export component InlinePlayer inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
-                        icon: Icons.maximize;
+                        icon: Icons.fill-window;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("expand", 1); }
                     }
