@@ -4458,98 +4458,105 @@ export component ChatPanel inherits Rectangle {
                     padding-top: root.split ? 6px : 0px;
                     padding-bottom: root.split ? 2px : 0px;
                     // files to send with the next Enter
-                    if AppState.pending-files.length > 0: HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        padding-top: 10px;
-                        spacing: 8px;
-                        alignment: start;
-                        for f[fi] in AppState.pending-files: Rectangle {
-                            width: 96px;
-                            height: 96px;
-                            border-radius: Theme.r-md;
-                            background: Theme.glass-strong;
-                            border-width: 1px;
-                            border-color: Theme.glass-border;
-                            clip: true;
-                            if f.has-thumb: Image {
-                                width: parent.width;
-                                height: parent.height;
-                                source: f.thumb;
-                                image-fit: cover;
-                            }
-                            if !f.has-thumb: VerticalLayout {
-                                padding: 8px;
-                                spacing: 4px;
-                                alignment: center;
-                                Image {
-                                    source: Icons.file;
-                                    width: 24px;
-                                    height: 24px;
-                                    colorize: Theme.accent;
-                                    x: (parent.width - self.width) / 2;
-                                }
-                                Text {
-                                    text: f.name;
-                                    color: Theme.text;
-                                    font-size: 10px;
-                                    horizontal-alignment: center;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: f.size;
-                                    color: Theme.text-faint;
-                                    font-size: 10px;
-                                    horizontal-alignment: center;
-                                }
-                            }
-                            if f.has-thumb && f.kind == "video": Rectangle {
-                                width: 30px;
-                                height: 30px;
-                                border-radius: 15px;
-                                background: #00000098;
-                                Path {
-                                    width: 11px;
-                                    height: 12px;
-                                    x: (parent.width - self.width) / 2 + 1px;
-                                    commands: "M 0 0 L 11 6 L 0 12 Z";
-                                    fill: #ffffff;
-                                    stroke-width: 0px;
-                                }
-                            }
-                            if f.badge != "": Chip {
-                                width: self.preferred-width;
-                                x: 4px;
-                                y: parent.height - self.height - 4px;
-                                text: "→ " + f.badge;
-                                tone: #000000a0;
-                                solid: true;
-                            }
-                            Rectangle {
+                    if AppState.pending-files.length > 0: Flickable {
+                        height: 106px;
+                        content-width: max(self.width, waiting.preferred-width);
+                        content-height: self.height;
+                        waiting := HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            for f[fi] in AppState.pending-files: Rectangle {
+                                // (a picture's own shape, within reason: a thin one stays whole, and
+                                // isn't blown up to be as high as the rest)
+                                width: f.has-thumb ? clamp(96px * f.thumb.width / max(1, f.thumb.height), 64px, 220px) : 96px;
+                                height: 96px;
                                 border-radius: Theme.r-md;
+                                background: Theme.glass-strong;
                                 border-width: 1px;
-                                border-color: pfta.has-hover ? Theme.text.with-alpha(0.35) : transparent;
-                            }
-                            pfta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { AppState.open-pending(fi); }
-                            }
-                            Rectangle {
-                                x: parent.width - self.width - 4px;
-                                y: 4px;
-                                width: 22px;
-                                height: 22px;
-                                border-radius: 11px;
-                                background: xta.has-hover ? Theme.danger : #000000a0;
-                                Image {
-                                    source: Icons.x;
-                                    width: 12px;
-                                    height: 12px;
-                                    colorize: #ffffff;
+                                border-color: Theme.glass-border;
+                                clip: true;
+                                if f.has-thumb: Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: f.thumb;
+                                    image-fit: contain;
                                 }
-                                xta := TouchArea {
+                                if !f.has-thumb: VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 4px;
+                                    alignment: center;
+                                    Image {
+                                        source: Icons.file;
+                                        width: 24px;
+                                        height: 24px;
+                                        colorize: Theme.accent;
+                                        x: (parent.width - self.width) / 2;
+                                    }
+                                    Text {
+                                        text: f.name;
+                                        color: Theme.text;
+                                        font-size: 10px;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: f.size;
+                                        color: Theme.text-faint;
+                                        font-size: 10px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                                if f.has-thumb && f.kind == "video": Rectangle {
+                                    width: 30px;
+                                    height: 30px;
+                                    border-radius: 15px;
+                                    background: #00000098;
+                                    Path {
+                                        width: 11px;
+                                        height: 12px;
+                                        x: (parent.width - self.width) / 2 + 1px;
+                                        commands: "M 0 0 L 11 6 L 0 12 Z";
+                                        fill: #ffffff;
+                                        stroke-width: 0px;
+                                    }
+                                }
+                                if f.badge != "": Chip {
+                                    width: self.preferred-width;
+                                    x: 4px;
+                                    y: parent.height - self.height - 4px;
+                                    text: "→ " + f.badge;
+                                    tone: #000000a0;
+                                    solid: true;
+                                }
+                                Rectangle {
+                                    border-radius: Theme.r-md;
+                                    border-width: 1px;
+                                    border-color: pfta.has-hover ? Theme.text.with-alpha(0.35) : transparent;
+                                }
+                                pfta := TouchArea {
                                     mouse-cursor: pointer;
-                                    clicked => { AppState.remove-pending(fi); }
+                                    clicked => { AppState.open-pending(fi); }
+                                }
+                                Rectangle {
+                                    x: parent.width - self.width - 4px;
+                                    y: 4px;
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: xta.has-hover ? Theme.danger : #000000a0;
+                                    Image {
+                                        source: Icons.x;
+                                        width: 12px;
+                                        height: 12px;
+                                        colorize: #ffffff;
+                                    }
+                                    xta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { AppState.remove-pending(fi); }
+                                    }
                                 }
                             }
                         }

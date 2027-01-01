@@ -5766,9 +5766,9 @@ fn add_pending(ui: &AppWindow, key: (String, String), path: String) {
     if picture || video {
         std::thread::spawn(move || {
             let pic = if video {
-                crate::convert::poster(&path, 192)
+                crate::convert::poster(&path, 480)
             } else {
-                std::fs::read(&path).ok().and_then(|b| core::media::decode(&b, 192).ok())
+                std::fs::read(&path).ok().and_then(|b| core::media::decode(&b, 480).ok())
             };
             let Some(pic) = pic else { return };
             let _ = slint::invoke_from_event_loop(move || {
