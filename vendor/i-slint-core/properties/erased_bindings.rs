@@ -112,6 +112,7 @@ fn set_property_state_binding_impl<VT: VTableMetaDropInPlace + 'static>(
 /// Initialize `change_tracker` to evaluate `eval` on the component `self_rc`
 /// and call `notify` when the result changes. The component must outlive the
 /// change tracker.
+#[track_caller]
 #[inline]
 pub fn change_tracker_init_erased<
     T: Default + PartialEq + 'static,
@@ -130,6 +131,7 @@ pub fn change_tracker_init_erased<
     )
 }
 
+#[track_caller]
 fn change_tracker_init_impl<
     T: Default + PartialEq + 'static,
     VT: VTableMetaDropInPlace + 'static,

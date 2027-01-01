@@ -1000,7 +1000,11 @@ impl WindowInner {
         // Zeux: what each round did, for the warning: whether it made items (a repeater's rows,
         // a conditional), and how many change handlers ran
         let mut rounds = alloc::string::String::new();
-        for _ in 0..10 {
+        for round in 0..10 {
+            // (the last two: who is still at it)
+            if round == 8 {
+                crate::properties::ChangeTracker::name_handlers(true);
+            }
             let mut changed = false;
             if let Some(component) = self.try_component() {
                 changed |= crate::item_tree::ensure_item_tree_instantiated(&component);
@@ -1013,13 +1017,22 @@ impl WindowInner {
             }
             let handlers = crate::properties::ChangeTracker::run_change_handlers_counted();
             if !changed && handlers == 0 {
+                crate::properties::ChangeTracker::name_handlers(false);
                 return;
             }
             use core::fmt::Write;
             let _ = write!(rounds, " {}{handlers}", if changed { "items+" } else { "" });
         }
+        let mut who = alloc::string::String::new();
+        let mut names = crate::properties::ChangeTracker::name_handlers(false);
+        names.sort_by_key(|at| (at.file(), at.line()));
+        for same in names.chunk_by(|a, b| a == b) {
+            use core::fmt::Write;
+            let file = same[0].file().rsplit(['/', '\\']).next().unwrap_or_default();
+            let _ = write!(who, " {file}:{} x{}", same[0].line(), same.len());
+        }
         crate::debug_log!(
-            "Slint: long callback/instantiation chain detected (each round: items made, change handlers run:{rounds})"
+            "Slint: long callback/instantiation chain detected (each round: items made, change handlers run:{rounds}; the last ones:{who})"
         );
     }
 

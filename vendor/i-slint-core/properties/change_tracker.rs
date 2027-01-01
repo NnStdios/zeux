@@ -12,6 +12,11 @@ use core::ptr::addr_of;
 // TODO a pinned thread local key?
 crate::thread_local! {static CHANGED_NODES : Pin<Box<DependencyListHead>> = Box::pin(DependencyListHead::default()) }
 
+// Zeux: who ran (the place in the generated code that made it), while `name_handlers` asks for it
+type Names = alloc::vec::Vec<&'static core::panic::Location<'static>>;
+crate::thread_local! {static NAMING : Cell<bool> = const { Cell::new(false) } }
+crate::thread_local! {static NAMES : core::cell::RefCell<Names> = const { core::cell::RefCell::new(Names::new()) } }
+
 struct ChangeTrackerInner<T, EvalFn, NotifyFn, Data> {
     eval_fn: EvalFn,
     notify_fn: NotifyFn,
@@ -20,6 +25,8 @@ struct ChangeTrackerInner<T, EvalFn, NotifyFn, Data> {
     data: Data,
     /// When true, we are currently running eval_fn or notify_fn and we shouldn't be dropped
     evaluating: Cell<bool>,
+    /// Zeux: where it was made, for the warning
+    at: &'static core::panic::Location<'static>,
 }
 
 /// A change tracker is used to run a callback when a property value changes.
@@ -52,6 +59,7 @@ impl ChangeTracker {
     /// The `data` is any struct that is going to be passed to the functor.
     /// The `eval_fn` is a function that queries and return the property.
     /// And the `notify_fn` is the callback run if the property is changed
+    #[track_caller]
     pub fn init<
         Data: 'static,
         T: Default + PartialEq,
@@ -71,6 +79,7 @@ impl ChangeTracker {
     /// Same as [`Self::init`], but the first eval function is called in a future evaluation of the event loop.
     /// This means that the change tracker will consider the value as default initialized, and the eval function will
     /// be called the first time if the initial value is not equal to the default constructed value.
+    #[track_caller]
     pub fn init_delayed<
         Data: 'static,
         T: Default + PartialEq,
@@ -85,6 +94,7 @@ impl ChangeTracker {
         self.init_impl(data, eval_fn, notify_fn, true);
     }
 
+    #[track_caller]
     fn init_impl<
         Data: 'static,
         T: Default + PartialEq,
@@ -104,6 +114,7 @@ impl ChangeTracker {
             value: T::default().into(),
             data,
             evaluating: false.into(),
+            at: core::panic::Location::caller(),
         };
 
         unsafe fn evaluate<
@@ -130,6 +141,10 @@ impl ChangeTracker {
                     let inner_value = &mut *inner.value.get();
                     if new_value != *inner_value {
                         *inner_value = new_value;
+                        // Zeux: who ran, for the warning
+                        if NAMING.with(|n| n.get()) {
+                            NAMES.with(|n| n.borrow_mut().push(inner.at));
+                        }
                         (inner.notify_fn)(&inner.data, inner_value);
                     }
                 }
@@ -270,6 +285,12 @@ impl ChangeTracker {
             }
             n
         })
+    }
+
+    /// Zeux: from now on (`true`), or no longer, notes which handlers ran; gives those noted.
+    pub fn name_handlers(on: bool) -> Names {
+        NAMING.with(|n| n.set(on));
+        NAMES.with(|n| n.take())
     }
 
     pub(super) unsafe fn mark_dirty(_self: *const BindingHolder, _was_dirty: bool) {
