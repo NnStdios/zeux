@@ -671,9 +671,12 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
         // nothing to open yet (a real account still syncing): Home
         select_workspace(app, ui, 0);
         // (a phone without an account: Home's page, which says how to add one)
-        let any = prefs::config_dir().and_then(|d| std::fs::read_dir(zeux_core::accounts_dir(&d)).ok()).is_some_and(|mut d| d.next().is_some());
-        st(ui).set_phone_page(i32::from(!any && !DEMO));
+        st(ui).set_phone_page(i32::from(!any_account() && !DEMO));
     }
+}
+
+fn any_account() -> bool {
+    prefs::config_dir().and_then(|d| std::fs::read_dir(zeux_core::accounts_dir(&d)).ok()).is_some_and(|mut d| d.next().is_some())
 }
 
 /// The open profile's lists; what is open in it comes after.
@@ -1763,6 +1766,10 @@ pub fn run(launch: Launch) {
         backend::start(app);
         features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
         apply_profile(app, ui);
+        st(ui).set_font_built_in(theme::default_font().into());
+        st(ui).set_font_of_system(sysfont::current().unwrap_or_else(|| theme::LEGACY_FONT.into()).into());
+        // the first start of all
+        st(ui).set_show_welcome(!DEMO && !prefs.welcomed && !any_account());
         back::start(ui, &crashed);
     });
     wire_callbacks(&ui);

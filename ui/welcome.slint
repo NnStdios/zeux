@@ -1,0 +1,245 @@
+// Zeux: the first start. What it looks like, in which letters, and a first platform to connect,
+// a page each; anything here is in Settings too. (Settings → About shows it again.)
+import { Theme, Motion } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState } from "state.slint";
+import { Glass, Button, ColorDot, Segmented, SoftScroll } from "components.slint";
+import { PresetCard } from "settings.slint";
+
+// A font to pick: its name, and a message in it.
+component FontTile inherits Rectangle {
+    in property <string> title;
+    in property <string> family;
+    in property <bool> selected;
+    callback clicked();
+    height: 126px;
+    border-radius: Theme.r-md;
+    background: ta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent : Theme.glass-border;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        alignment: center;
+        Text {
+            text: "Hello! 0123";
+            font-family: root.family;
+            color: Theme.text;
+            font-size: Theme.fs-lg;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: "See you at eight?";
+            font-family: root.family;
+            color: Theme.text-muted;
+            font-size: Theme.fs-sm;
+            overflow: elide;
+        }
+        Text {
+            text: root.title;
+            color: root.selected ? Theme.accent : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            overflow: elide;
+        }
+        Text {
+            text: root.family;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component WelcomeDialog inherits Glass {
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "welcome";
+    covers-app: true;
+    width: min(620px, Theme.win-w - 16px);
+    // (the same on every page, so its buttons stay where they are)
+    height: min(600px, Theme.free-h - 16px);
+    property <int> step: AppState.welcome-step;
+    property <[string]> titles: ["Welcome to Zeux", "Pick a look", "Pick a font", "Connect a first platform"];
+    property <[string]> lines: [
+        "All your chats in one window. Three quick questions and you're in.",
+        "It changes right away. There's much more in Settings → Appearance.",
+        "Zeux's own font, or the one your system uses.",
+        "You can add as many as you like later, and several accounts of each.",
+    ];
+    init => { AppState.look-for-plugins(); }
+    all := VerticalLayout {
+        padding: Theme.phone ? 16px : 26px;
+        spacing: 20px;
+        if root.step != 1: Rectangle { vertical-stretch: 1; }
+        VerticalLayout {
+            spacing: 6px;
+            if root.step == 0: HorizontalLayout {
+                alignment: center;
+                padding-top: 14px;
+                padding-bottom: 10px;
+                Image {
+                    source: Icons.logo;
+                    width: 84px;
+                    height: 84px;
+                }
+            }
+            Text {
+                text: root.titles[root.step];
+                color: Theme.text;
+                font-size: Theme.fs-2xl;
+                font-weight: 800;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.lines[root.step];
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        // ---- the look ----
+        if root.step == 1: themes := Rectangle {
+            property <int> across: Theme.phone ? 2 : 3;
+            property <length> cw: (self.width - (self.across - 1) * 12px) / self.across;
+            height: min(ceil(AppState.presets.length / self.across) * 132px - 12px, max(132px, min(600px, Theme.free-h - 16px) - 270px));
+            scroll := SoftScroll {
+                content-height: ceil(AppState.presets.length / themes.across) * 132px - 12px;
+                for p[i] in AppState.presets: PresetCard {
+                    x: mod(i, themes.across) * (themes.cw + 12px);
+                    y: floor(i / themes.across) * 132px;
+                    width: themes.cw;
+                    p: p;
+                    selected: i == AppState.active-preset;
+                    clicked => { AppState.apply-preset(i); }
+                }
+            }
+        }
+        if root.step == 1: HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            for c in [#56d8f5, #6ea8fe, #a78bfa, #f472b6, #fb7185, #fb923c, #f5c542, #34d399]: ColorDot {
+                value: c;
+                on: Theme.accent == c;
+                clicked => { AppState.set-accent(c); AppState.theme-touched("accent"); }
+            }
+        }
+
+        // ---- the letters ----
+        if root.step == 2: HorizontalLayout {
+            spacing: 12px;
+            FontTile {
+                horizontal-stretch: 1;
+                width: (parent.width - 12px) / 2;
+                title: "Zeux's own";
+                family: AppState.font-built-in;
+                selected: Theme.font-family == AppState.font-built-in && !AppState.font-system;
+                clicked => { AppState.set-font(AppState.font-built-in); }
+            }
+            FontTile {
+                horizontal-stretch: 1;
+                width: (parent.width - 12px) / 2;
+                title: "Your system's";
+                family: AppState.font-of-system;
+                selected: AppState.font-system;
+                clicked => { AppState.set-font-system(true); }
+            }
+        }
+        if root.step == 2: HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            Text { text: "Size"; color: Theme.text-muted; font-size: Theme.fs-sm; vertical-alignment: center; }
+            Segmented {
+                width: 280px;
+                options: ["Small", "Normal", "Large"];
+                selected: Theme.font-size < 15.5px ? 0 : Theme.font-size < 17.5px ? 1 : 2;
+                picked(i) => { AppState.set-font-size(i == 0 ? 14 : i == 1 ? 16 : 19); }
+            }
+        }
+
+        // ---- the first platform ----
+        if root.step == 3: tiles := Rectangle {
+            property <int> across: min(Theme.phone ? 3 : 4, max(1, AppState.login-platforms.length));
+            property <length> tile: (self.width - (self.across - 1) * 10px) / self.across;
+            height: ceil(AppState.login-platforms.length / self.across) * 94px - 10px;
+            for pr[i] in AppState.login-platforms: Rectangle {
+                x: mod(i, tiles.across) * (tiles.tile + 10px);
+                y: floor(i / tiles.across) * 94px;
+                width: tiles.tile;
+                height: 84px;
+                border-radius: Theme.r-md;
+                background: pta.has-hover ? Theme.hover-strong : Theme.hover;
+                border-width: 1px;
+                border-color: pta.has-hover ? Theme.proto(pr) : Theme.glass-border;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 7px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.proto(pr);
+                            width: 28px;
+                            height: 28px;
+                            colorize: Theme.proto(pr);
+                        }
+                    }
+                    Text {
+                        text: Theme.proto-name(pr);
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        font-weight: 650;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AppState.add-account-protocol = pr;
+                        AppState.welcome-done();
+                        AppState.show-add-account = true;
+                    }
+                }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // ---- where it is, and on ----
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: root.step == 0 ? "Skip" : "Back";
+                kind: "ghost";
+                min-width: 84px;
+                clicked => { if (root.step == 0) { AppState.welcome-done(); } else { AppState.welcome-back(); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            for t[i] in root.titles: Rectangle {
+                width: i == root.step ? 20px : 7px;
+                height: 7px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3.5px;
+                background: i == root.step ? Theme.accent : Theme.text.with-alpha(0.25);
+                animate width, background { duration: Theme.anim; easing: Motion.ease; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: root.step == 0 ? "Start" : root.step < 3 ? "Next" : "Later";
+                kind: root.step < 3 ? "primary" : "secondary";
+                min-width: 84px;
+                clicked => { if (root.step < 3) { AppState.welcome-step += 1; } else { AppState.welcome-done(); } }
+            }
+        }
+    }
+}

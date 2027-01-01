@@ -1810,7 +1810,7 @@ export global AppState {
     in-out property <bool> show-user-menu;
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
-        || show-switcher || show-account || show-checks || show-gallery || show-prompt || show-new-chat || show-add-account || show-stream-picker
+        || show-switcher || show-account || show-checks || show-gallery || show-welcome || show-prompt || show-new-chat || show-add-account || show-stream-picker
         || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit || show-keys;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
@@ -2477,6 +2477,21 @@ export global AppState {
     in-out property <string> e2ee-text;
     // the other accounts' steps
     in-out property <[CheckRow]> e2ee-others;
+    // the first start (ui/welcome.slint): its page, and whether it was there already
+    in-out property <bool> show-welcome;
+    in-out property <int> welcome-step;
+    in-out property <bool> welcomed;
+    public function welcome-back() {
+        if (root.welcome-step > 0) { root.welcome-step -= 1; }
+    }
+    public function welcome-done() {
+        root.show-welcome = false;
+        root.welcomed = true;
+        root.caret-changed();
+    }
+    // Zeux's own font, and the one the system uses now
+    in-out property <string> font-built-in;
+    in-out property <string> font-of-system;
     // Android's gallery over the message box (src/android/gallery.rs): what it may see is
     // "all", "some" or "none"
     in-out property <bool> show-gallery;

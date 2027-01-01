@@ -1330,7 +1330,7 @@ component MediaPage inherits VerticalLayout {
 }
 
 // ---------------- Appearance ----------------
-component PresetCard inherits Rectangle {
+export component PresetCard inherits Rectangle {
     in property <ThemePreset> p;
     in property <bool> selected;
     callback clicked();
@@ -4608,6 +4608,27 @@ component AboutPage inherits VerticalLayout {
                     text: self.labels[self.index];
                     index: AppState.updates == "ask" ? 0 : AppState.updates == "background" ? 1 : 2;
                     picked(v) => { AppState.updates = v; AppState.caret-changed(); }
+                }
+            }
+        }
+    }
+    Card {
+        height: wl.preferred-height;
+        wl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Welcome screen";
+                desc: "The questions of the first start: a look, a font, a platform.";
+                Button {
+                    text: "Show it";
+                    kind: "secondary";
+                    clicked => {
+                        AppState.show-settings = false;
+                        AppState.welcome-step = 0;
+                        AppState.show-welcome = true;
+                    }
                 }
             }
         }

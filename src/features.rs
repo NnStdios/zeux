@@ -2277,6 +2277,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.updates = s.get_updates().into();
     p.send_typing = s.get_send_typing();
     p.search_index = s.get_search_index();
+    p.welcomed = s.get_welcomed();
     p.discord_writing = s.get_discord_writing();
     p.voice_ptt = s.get_ptt();
     p.voice_ptt_key = s.get_ptt_key().clamp(1, 254) as u32;
@@ -2528,6 +2529,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         crate::status::show(ui);
         crate::status::tell(ui);
         s.set_search_index(p.search_index);
+        s.set_welcomed(p.welcomed);
         zeux_core::set_metered_check(crate::metered::now);
         zeux_core::set_indexing(indexing_of(p));
         s.set_discord_writing(p.discord_writing);
