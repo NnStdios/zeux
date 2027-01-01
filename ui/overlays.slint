@@ -520,7 +520,7 @@ export component AddAccountModal inherits Glass {
                         kind: "secondary";
                         height: 30px;
                         enabled: !AppState.login-fill-busy && !AppState.login-busy;
-                        clicked => { AppState.login-fill-ask(root.p, root.server, root.handle); }
+                        clicked => { AppState.login-fill-ask(root.p, root.server, root.handle, false); }
                     }
                 }
                 if AppState.login-fill-note != "": Text {
@@ -566,6 +566,16 @@ export component AddAccountModal inherits Glass {
                 color: Theme.danger;
                 font-size: Theme.fs-sm;
                 wrap: word-wrap;
+            }
+            // (its own way for browser add-ons; it wants a name typed the first time)
+            if AppState.login-fill-more && AppState.login-error != "": HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: "Look through all entries…";
+                    kind: "secondary";
+                    height: 30px;
+                    clicked => { AppState.login-fill-ask(root.p, root.server, root.handle, true); }
+                }
             }
             HorizontalLayout {
                 spacing: 10px;

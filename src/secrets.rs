@@ -7,7 +7,7 @@
 //! KeePassXC hands out what is in the group a database shares (Database Settings → Secret Service
 //! Integration), an entry's fields as its attributes. Zeux keeps none of it.
 
-use crate::keepass::{Result, fits};
+use crate::keepass::{Result, fits, near};
 use crate::logins::Login;
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -146,12 +146,29 @@ fn login(mut fields: HashMap<String, String>, password: String) -> Login {
     let (name, user, code) = (take("Title"), take("UserName"), take("TOTP"));
     let own = |k: &String| !matches!(k.as_str(), "URL" | "Notes" | "Uuid" | "Path") && !k.starts_with("KP2A_URL");
     let more = fields.into_iter().filter(|(k, _)| own(k)).map(|(k, v)| (k.trim_start_matches("KPH:").trim().to_string(), v)).collect();
-    Login { name, user, password, code, more }
+    Login { name, user, password, code, more, ..Default::default() }
 }
 
-/// The entries for the first of these sites that has any; `None`: no database shares anything.
-/// Waits for the user (an unlock, a yes), so not on the UI thread.
-pub fn logins(sites: &[String]) -> Result<Option<Vec<Login>>> {
+/// What KeePassXC shares, looked through for a server.
+#[derive(Default)]
+pub struct Look {
+    /// Its entries; those that are only near it still without their password (`Login::at`).
+    pub logins: Vec<Login>,
+    /// How many entries are shared. (Which group that is, KeePassXC doesn't say.)
+    pub shared: usize,
+}
+
+/// An entry `logins` offered without its password, with it now. Waits for the user as that does.
+pub fn password(at: &str) -> Result<String> {
+    let o = Open::new()?.ok_or("KeePassXC shares nothing any longer.")?;
+    let item = OwnedObjectPath::try_from(at).map_err(said)?;
+    o.unlock(std::slice::from_ref(&item))?;
+    o.password(&item)
+}
+
+/// The entries for the first of these sites that has any, or else those near `server`; `None`: no
+/// database shares anything. Waits for the user (an unlock, a yes), so not on the UI thread.
+pub fn logins(protocol: &str, server: &str, sites: &[String]) -> Result<Option<Look>> {
     let Some(o) = Open::new()? else { return Ok(None) };
     let mut all = Vec::new();
     for d in &o.databases {
@@ -162,6 +179,7 @@ pub fn logins(sites: &[String]) -> Result<Option<Vec<Login>>> {
             }
         }
     }
+    let mut look = Look { shared: all.len(), ..Default::default() };
     for site in sites {
         let (hits, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, f)| addresses(f).any(|a| fits(a, site)));
         all = rest;
@@ -172,9 +190,18 @@ pub fn logins(sites: &[String]) -> Result<Option<Vec<Login>>> {
         o.unlock(&items)?;
         // (a yes may be for some of them only)
         let found: Vec<Login> = hits.into_iter().filter_map(|(i, f)| Some(login(f, o.password(&i).ok()?))).collect();
-        return if found.is_empty() { Err(NO.into()) } else { Ok(Some(found)) };
+        if found.is_empty() {
+            return Err(NO.into());
+        }
+        look.logins = found;
+        return Ok(Some(look));
     }
-    Ok(Some(vec![]))
+    let of = |f: &HashMap<String, String>, k: &str| f.get(k).cloned().unwrap_or_default();
+    all.retain(|(_, f)| addresses(f).chain([""]).any(|a| near(a, &of(f, "Title"), server)) || near(&crate::backend::server_of_user(&of(f, "UserName")), "", server));
+    // (those that speak of the platform first)
+    all.sort_by_key(|(_, f)| !format!("{} {}", of(f, "Title"), of(f, "URL")).to_lowercase().contains(protocol));
+    look.logins = all.into_iter().take(40).map(|(i, f)| Login { at: i.as_str().into(), site: of(&f, "URL"), ..login(f, String::new()) }).collect();
+    Ok(Some(look))
 }
 
 /// Puts an entry for `site` into the open database, over the one of the same name, if there is
@@ -203,7 +230,7 @@ mod tests {
         let mut a: Vec<&str> = addresses(&e).collect();
         a.sort_unstable();
         assert_eq!(a, ["https://matrix.org", "https://x.org"]);
-        assert_eq!(login(e, "pw".into()), Login { name: "Matrix".into(), user: "ana".into(), password: "pw".into(), code: "123456".into(), more: vec![("recovery key".into(), "EsT".into())] });
+        assert_eq!(login(e, "pw".into()), Login { name: "Matrix".into(), user: "ana".into(), password: "pw".into(), code: "123456".into(), more: vec![("recovery key".into(), "EsT".into())], ..Default::default() });
     }
 
     /// With a KeePassXC on a bus of its own (never the user's): `ZEUX_TEST_SECRETS=1`.
@@ -211,7 +238,7 @@ mod tests {
     #[ignore = "needs a KeePassXC of the test's own"]
     fn a_real_one() {
         assert!(std::env::var_os("ZEUX_TEST_SECRETS").is_some() && there());
-        let of = |s: &str| logins(&crate::keepass::sites("matrix", s)).unwrap().unwrap();
+        let of = |s: &str| logins("matrix", s, &crate::keepass::sites("matrix", s, None)).unwrap().unwrap().logins;
         let ana = of("test.example");
         assert_eq!(ana.iter().map(|l| (l.user.as_str(), l.password.as_str())).collect::<Vec<_>>(), [("ana", "pw-ana")]);
         assert!(of("nowhere.example").is_empty());

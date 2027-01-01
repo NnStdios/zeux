@@ -17,6 +17,10 @@ pub struct Login {
     pub code: String,
     /// The entry's extra fields that are for add-ons (KeePassXC's `KPH: …`).
     pub more: Vec<(String, String)>,
+    /// Its URL, and where its password is still to be had from: an entry that is only near the
+    /// server asked for. Its password is fetched once the user picks it (src/secrets.rs).
+    pub site: String,
+    pub at: String,
 }
 
 /// How an entry's user name ends that holds a Matrix recovery key instead of a password.
@@ -47,12 +51,14 @@ pub fn forget(ui: &AppWindow) {
     FOUND.take();
     s.set_login_fill_busy(false);
     s.set_login_fill_note("".into());
+    s.set_login_fill_more(false);
     s.set_login_found(Default::default());
     s.set_login_filled(Default::default());
 }
 
-/// The dialog's "Fill from …", for this server.
-pub fn ask(ui: &AppWindow, protocol: &str, server: &str, user: &str) {
+/// The dialog's "Fill from …", for this server. `whole`: in all of KeePassXC's database, not only
+/// what it shares with every program.
+pub fn ask(ui: &AppWindow, protocol: &str, server: &str, user: &str, whole: bool) {
     let s = ui.global::<AppState>();
     let mut server = server.trim().to_string();
     if protocol != "matrix" && protocol != "mumble" {
@@ -67,12 +73,39 @@ pub fn ask(ui: &AppWindow, protocol: &str, server: &str, user: &str) {
     }
     s.set_login_error("".into());
     #[cfg(target_os = "android")]
-    crate::android::ask_login(&server);
+    {
+        let _ = whole;
+        crate::android::ask_login(&server);
+    }
     #[cfg(not(target_os = "android"))]
-    find(ui, crate::keepass::sites(protocol, &server), |ui, found| match found {
-        Ok(all) => came(ui, all),
-        Err(why) => ui.global::<AppState>().set_login_error(why.into()),
-    });
+    {
+        let asked = Asked { protocol: protocol.into(), servers: vec![server.clone()], whole, key_of: String::new() };
+        find(ui, asked, move |ui, found| match found {
+            Ok(all) => {
+                if all.iter().any(|l| !l.at.is_empty()) {
+                    ui.global::<AppState>().set_login_fill_note(format!("No entry is for {server} itself. One of these, maybe?").into());
+                }
+                came(ui, all);
+            }
+            Err(why) => {
+                let s = ui.global::<AppState>();
+                // (its other way in sees every entry, for a name typed there once)
+                s.set_login_fill_more(!whole && shared() && crate::keepass::there() && !crate::keepass::met());
+                s.set_login_error(why.into());
+            }
+        });
+    }
+}
+
+/// What is looked for in KeePassXC.
+#[cfg(not(target_os = "android"))]
+struct Asked {
+    protocol: String,
+    /// The server, and others its entries may be under.
+    servers: Vec<String>,
+    whole: bool,
+    /// Only for this user's recovery key ("": for a password).
+    key_of: String,
 }
 
 /// KeePassXC is there for every program to ask (src/secrets.rs).
@@ -84,22 +117,50 @@ fn shared() -> bool {
     false
 }
 
-/// KeePassXC's entries for these sites, by the way in that asks the user the least.
+/// KeePassXC's entries for a server, by the way in that asks the user the least.
 #[cfg(not(target_os = "android"))]
-fn entries(sites: &[String], naming: &dyn Fn()) -> crate::keepass::Result<Vec<Login>> {
+fn entries(asked: &Asked, naming: &dyn Fn()) -> crate::keepass::Result<Vec<Login>> {
+    let mut sites = vec![];
+    for server in &asked.servers {
+        // ("example.org" may be served from "matrix.example.org", and kept under that name)
+        let also = if asked.protocol == "matrix" { zeux_cloud::server::of_matrix(server) } else { None };
+        sites.extend(crate::keepass::sites(&asked.protocol, server, also.as_deref()));
+    }
     #[cfg(target_os = "linux")]
-    if crate::secrets::there()
-        && let Some(found) = crate::secrets::logins(sites)?
-    {
-        if !found.is_empty() {
-            return Ok(found);
-        }
+    if !asked.whole && crate::secrets::there() {
+        let server = asked.servers.first().map_or("", String::as_str);
+        let found = crate::secrets::logins(&asked.protocol, server, &sites)?;
+        let why = match found {
+            Some(mut look) => {
+                if !asked.key_of.is_empty() {
+                    for l in look.logins.iter_mut().filter(|l| !l.at.is_empty() && holds_key(l) && same(key_user(l), &asked.key_of)) {
+                        l.password = crate::secrets::password(&l.at)?;
+                    }
+                }
+                if !look.logins.is_empty() {
+                    return Ok(look.logins);
+                }
+                nothing(server, look.shared)
+            }
+            None => nothing(server, 0),
+        };
         // (what it shares may be only a part; the other way sees all of it)
         if !crate::keepass::met() {
-            return Err("KeePassXC shares no entry for this server with other programs (it goes by an entry's URL).".into());
+            return Err(why);
         }
     }
-    crate::keepass::logins(sites, naming)
+    crate::keepass::logins(&sites, naming)
+}
+
+/// Why KeePassXC's way for every program gave nothing, and what to do there.
+#[cfg(target_os = "linux")]
+fn nothing(server: &str, shared: usize) -> String {
+    let what = match shared {
+        0 => "KeePassXC shares no entries with other programs yet".to_string(),
+        1 => format!("KeePassXC shares only one entry with other programs, and it isn't for {server}"),
+        n => format!("KeePassXC shares only {n} entries with other programs, none of them for {server}"),
+    };
+    format!("{what}. Which group it shares is in its Database Settings, Secret Service Integration.")
 }
 
 /// A new entry in KeePassXC, by the same way.
@@ -127,12 +188,12 @@ fn naming(ui: &AppWindow) -> impl Fn() + Send + 'static {
 
 /// Asks KeePassXC off the UI thread (it may be asking the user), then goes on there.
 #[cfg(not(target_os = "android"))]
-fn find(ui: &AppWindow, sites: Vec<String>, then: impl FnOnce(&AppWindow, crate::keepass::Result<Vec<Login>>) + Send + 'static) {
+fn find(ui: &AppWindow, asked: Asked, then: impl FnOnce(&AppWindow, crate::keepass::Result<Vec<Login>>) + Send + 'static) {
     forget(ui);
     ui.global::<AppState>().set_login_fill_busy(true);
     let (weak, me, naming) = (ui.as_weak(), ASKED.get(), naming(ui));
     std::thread::spawn(move || {
-        let found = entries(&sites, &naming);
+        let found = entries(&asked, &naming);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if ASKED.get() == me {
                 ui.global::<AppState>().set_login_fill_busy(false);
@@ -145,11 +206,14 @@ fn find(ui: &AppWindow, sites: Vec<String>, then: impl FnOnce(&AppWindow, crate:
 
 /// The entries for the server: one is filled in, of several the user picks.
 pub fn came(ui: &AppWindow, all: Vec<Login>) {
-    let logins: Vec<LoginFound> = all.iter().enumerate().filter(|(_, l)| !holds_key(l)).map(|(i, l)| LoginFound { at: i as i32, name: l.name.as_str().into(), user: l.user.as_str().into() }).collect();
+    // (one that is only near the server says where it is for)
+    let near = all.iter().any(|l| !l.at.is_empty());
+    let name = |l: &Login| [l.name.as_str(), host(&l.site)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let logins: Vec<LoginFound> = all.iter().enumerate().filter(|(_, l)| !holds_key(l)).map(|(i, l)| LoginFound { at: i as i32, name: name(l).into(), user: l.user.as_str().into() }).collect();
     FOUND.set(all);
     match &logins[..] {
         [] => ui.global::<AppState>().set_login_error("There is only a recovery key for this server, no password.".into()),
-        [one] => pick(ui, one.at),
+        [one] if !near => pick(ui, one.at),
         _ => ui.global::<AppState>().set_login_found(slint::ModelRc::new(slint::VecModel::from(logins))),
     }
 }
@@ -160,6 +224,26 @@ pub fn pick(ui: &AppWindow, at: i32) {
     let all = FOUND.take();
     let Some(l) = usize::try_from(at).ok().and_then(|i| all.get(i)) else { return };
     s.set_login_found(Default::default());
+    s.set_login_fill_note("".into());
+    #[cfg(target_os = "linux")]
+    if !l.at.is_empty() {
+        let (weak, me, l) = (ui.as_weak(), ASKED.get(), l.clone());
+        s.set_login_fill_busy(true);
+        std::thread::spawn(move || {
+            let password = crate::secrets::password(&l.at);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if ASKED.get() != me {
+                    return;
+                }
+                ui.global::<AppState>().set_login_fill_busy(false);
+                match password {
+                    Ok(password) => came(&ui, vec![Login { password, at: String::new(), ..l }]),
+                    Err(why) => ui.global::<AppState>().set_login_error(why.into()),
+                }
+            });
+        });
+        return;
+    }
     let protocol = s.get_add_account_protocol().to_string();
     if let Some(m) = crate::backend::plugin(&protocol)
         && let Some(way) = m.login.get(s.get_login_method().max(0) as usize)
@@ -203,13 +287,25 @@ fn holds_key(l: &Login) -> bool {
     l.user.to_lowercase().ends_with(RECOVERY)
 }
 
+/// An entry's server, without the rest of its address (on Android none comes with one).
+fn host(site: &str) -> &str {
+    #[cfg(not(target_os = "android"))]
+    return crate::keepass::host(site);
+    #[cfg(target_os = "android")]
+    site
+}
+
+/// Whose recovery key such an entry holds.
+fn key_user(l: &Login) -> &str {
+    l.user.get(..l.user.len().saturating_sub(RECOVERY.len())).unwrap_or_default().trim()
+}
+
 /// The recovery key of this user among a server's entries: a field of their entry named so, or
 /// an entry of its own (`keep_key` makes those).
 fn recovery_key(all: &[Login], user: &str) -> Option<String> {
     let has = |l: &&Login| same(&l.user, user);
     let in_field = all.iter().filter(has).flat_map(|l| &l.more).find(|(k, _)| k.eq_ignore_ascii_case(RECOVERY));
-    let of = |l: &Login| l.user[..l.user.len() - RECOVERY.len()].trim().to_string();
-    in_field.map(|(_, v)| v.clone()).or_else(|| all.iter().find(|l| holds_key(l) && same(&of(l), user)).map(|l| l.password.clone())).filter(|k| !k.trim().is_empty())
+    in_field.map(|(_, v)| v.clone()).or_else(|| all.iter().find(|l| holds_key(l) && same(key_user(l), user)).map(|l| l.password.clone())).filter(|k| !k.trim().is_empty())
 }
 
 /// Two ways to write the same Matrix user: `@ana:example.org`, `ana:example.org`, `ana`.
@@ -222,19 +318,20 @@ fn same(a: &str, b: &str) -> bool {
     a == b && !a.is_empty() && (on_a == on_b || on_a.is_empty() || on_b.is_empty())
 }
 
-/// The places a Matrix account's entries may be under.
+/// The servers a Matrix account's entries may be under.
 #[cfg(not(target_os = "android"))]
-fn places(user: &str, server: &str) -> Vec<String> {
-    let mut v = crate::keepass::sites("matrix", &crate::backend::server_of_user(user));
-    let more: Vec<String> = crate::keepass::sites("matrix", server).into_iter().filter(|s| !v.contains(s)).collect();
-    v.extend(more);
+fn servers(user: &str, server: &str) -> Vec<String> {
+    let mut v = vec![crate::backend::server_of_user(user), server.to_string()];
+    v.retain(|s| !s.trim().is_empty());
+    v.dedup();
     v
 }
 
 /// The account dialog: this account's recovery key from KeePassXC, then `then` with it.
 #[cfg(not(target_os = "android"))]
 pub fn find_key(ui: &AppWindow, user: String, server: &str, then: impl FnOnce(&AppWindow, String) + Send + 'static) {
-    find(ui, places(&user, server), move |ui, found| match found.map(|all| recovery_key(&all, &user)) {
+    let asked = Asked { protocol: "matrix".into(), servers: servers(&user, server), whole: false, key_of: user.clone() };
+    find(ui, asked, move |ui, found| match found.map(|all| recovery_key(&all, &user)) {
         Ok(Some(key)) => then(ui, key),
         Ok(None) => crate::features::toast(ui, &format!("KeePassXC has no recovery key for {user}: an entry whose user name is \"{user} {RECOVERY}\"")),
         Err(why) => crate::features::toast(ui, &why),
@@ -244,7 +341,7 @@ pub fn find_key(ui: &AppWindow, user: String, server: &str, then: impl FnOnce(&A
 /// Puts an account's recovery key into KeePassXC, as an entry of its own.
 #[cfg(not(target_os = "android"))]
 pub fn keep_key(ui: &AppWindow, user: String, server: &str, key: String) {
-    let Some(site) = places(&user, server).into_iter().next() else { return };
+    let Some(site) = servers(&user, server).first().and_then(|s| crate::keepass::sites("matrix", s, None).into_iter().next()) else { return };
     let (weak, naming) = (ui.as_weak(), naming(ui));
     ui.global::<AppState>().set_login_fill_busy(true);
     std::thread::spawn(move || {

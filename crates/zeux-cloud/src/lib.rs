@@ -16,6 +16,7 @@
 
 pub mod fonts;
 pub mod release;
+pub mod server;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

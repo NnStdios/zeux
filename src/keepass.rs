@@ -260,6 +260,7 @@ fn login(v: &Value) -> Login {
         password: text_of(&v["password"]),
         code: text_of(&v["totp"]),
         more: more.map(|(k, v)| (k.trim_start_matches("KPH:").trim().to_string(), text_of(v))).collect(),
+        ..Default::default()
     }
 }
 
@@ -292,7 +293,7 @@ pub fn save(site: &str, user: &str, password: &str, naming: &dyn Fn()) -> Result
 }
 
 /// An address without its scheme, port and page.
-fn host(address: &str) -> &str {
+pub fn host(address: &str) -> &str {
     let a = address.trim();
     let a = a.split_once("://").map_or(a, |x| x.1).split(['/', '?', '#']).next().unwrap_or("");
     a.rsplit_once(':').filter(|x| x.1.bytes().all(|b| b.is_ascii_digit())).map_or(a, |x| x.0)
@@ -306,15 +307,47 @@ pub fn fits(url: &str, site: &str) -> bool {
     !url.is_empty() && (url == site || (url.contains('.') && site.ends_with(&format!(".{url}"))))
 }
 
-/// The sites an entry for this server may have as its URL, the likeliest first.
-pub fn sites(protocol: &str, server: &str) -> Vec<String> {
-    let host = host(server);
-    let mut v = vec![format!("https://{host}")];
-    if protocol == "matrix" {
-        // (where its pages for signing in are, and the app most people know it by)
-        v.extend([format!("https://account.{host}"), format!("https://chat.{host}"), "https://app.element.io".into()]);
+/// The domain a server belongs to ("example.org" for "voice.example.org"); a number has none.
+/// (By the shape of the name, without a list of every registry: "co.uk" and its like are seen by
+/// how short they are.)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn domain(host: &str) -> Option<String> {
+    let parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
     }
-    v.retain(|s| s != "https://");
+    let n = parts.len();
+    let take = if n >= 2 && parts[n - 1].len() == 2 && parts[n - 2].len() <= 3 { 3 } else { 2 };
+    (n >= take).then(|| parts[n - take..].join("."))
+}
+
+/// An entry with this URL and title may be meant for the server, without being under its name:
+/// another name of the same domain ("matrix.example.org" for "example.org"), or one the title
+/// speaks of. Good enough to offer, never to fill in unasked.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn near(url: &str, title: &str, server: &str) -> bool {
+    let (url, server, title) = (host(url).to_ascii_lowercase(), host(server).to_ascii_lowercase(), title.to_lowercase());
+    let Some(d) = domain(&server) else { return !server.is_empty() && title.contains(&server) };
+    let name = d.split('.').next().unwrap_or_default();
+    url == d || url.ends_with(&format!(".{d}")) || title.contains(&d) || title.split(|c: char| !c.is_alphanumeric() && c != '-').any(|w| w == name && w.len() > 3)
+}
+
+/// The sites an entry for this server may have as its URL, the likeliest first. `also`: another
+/// name the server has (where its domain says it is).
+pub fn sites(protocol: &str, server: &str, also: Option<&str>) -> Vec<String> {
+    let host = host(server);
+    let mut v = vec![];
+    if !host.is_empty() {
+        v.push(format!("https://{host}"));
+        v.extend(also.map(|a| format!("https://{a}")));
+        if protocol == "matrix" {
+            // (its usual name, where its pages for signing in are, and the app most people know it by)
+            v.extend(["matrix", "account", "chat"].map(|n| format!("https://{n}.{host}")));
+            v.push("https://app.element.io".into());
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|s| seen.insert(s.clone()));
     v
 }
 
@@ -330,10 +363,16 @@ mod tests {
         let mut buf = br#"{"a":1}{"b":"}"}{"c"#.to_vec();
         assert_eq!((take(&mut buf), take(&mut buf), take(&mut buf)), (Some(json!({"a": 1})), Some(json!({"b": "}"})), None));
         assert_eq!(buf, br#"{"c"#);
-        assert_eq!(sites("matrix", "matrix.org")[..2], ["https://matrix.org", "https://account.matrix.org"]);
-        assert_eq!(sites("irc", "irc.libera.chat:6697"), ["https://irc.libera.chat"]);
-        assert_eq!(sites("stoat", "https://stoat.chat/x"), ["https://stoat.chat"]);
-        assert!(sites("stoat", " ").is_empty());
+        assert_eq!(sites("matrix", "a.org", None)[..3], ["https://a.org", "https://matrix.a.org", "https://account.a.org"]);
+        assert_eq!(sites("matrix", "a.org", Some("matrix.a.org"))[..3], ["https://a.org", "https://matrix.a.org", "https://account.a.org"]);
+        assert_eq!(sites("matrix", "a.org", Some("b.net"))[..2], ["https://a.org", "https://b.net"]);
+        assert_eq!(sites("irc", "irc.libera.chat:6697", None), ["https://irc.libera.chat"]);
+        assert_eq!(sites("stoat", "https://stoat.chat/x", None), ["https://stoat.chat"]);
+        assert!(sites("stoat", " ", None).is_empty());
+        assert_eq!((domain("voice.a.org").as_deref(), domain("a.org").as_deref(), domain("x.a.co.uk").as_deref()), (Some("a.org"), Some("a.org"), Some("a.co.uk")));
+        assert_eq!((domain("192.168.1.2"), domain("localhost")), (None, None));
+        assert!(near("https://git.studio.org", "", "voice.studio.org") && near("", "Studio Mumble", "voice.studio.org") && near("", "voice at 10.0.0.2", "10.0.0.2"));
+        assert!(!near("https://x.org", "x", "voice.studio.org") && !near("https://a.co.uk", "", "b.co.uk") && !near("", "", "") && !near("", "The chat", "chat.the.org"));
         assert!(fits("https://matrix.org/login", "https://matrix.org") && fits("Matrix.org", "https://account.matrix.org"));
         assert!(!fits("https://account.matrix.org", "https://matrix.org") && !fits("org", "https://matrix.org") && !fits("", "https://matrix.org") && !fits("atrix.org", "https://matrix.org"));
         let known = read_known(r#"[{"hash":"h","id":"Zeux","key":"k"},{"id":"no hash"}]"#);
@@ -378,7 +417,7 @@ mod tests {
         });
         let mut talk = Talk::start(Box::new(ours)).unwrap();
         let v = talk.ask("get-logins", json!({"url": "https://matrix.org"})).unwrap();
-        assert_eq!(login(&v["entries"][0]), Login { name: "Matrix".into(), user: "ana".into(), password: "pw".into(), code: "".into(), more: vec![("recovery key".into(), "EsT".into())] });
+        assert_eq!(login(&v["entries"][0]), Login { name: "Matrix".into(), user: "ana".into(), password: "pw".into(), code: "".into(), more: vec![("recovery key".into(), "EsT".into())], ..Default::default() });
         assert_eq!(talk.ask("get-logins", json!({"url": "https://x.org"})).unwrap_err().0, "15");
         assert!(talk.ask("get-databasehash", json!({})).unwrap_err().1.contains("locked"));
         drop(talk);

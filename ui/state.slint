@@ -2416,12 +2416,14 @@ export global AppState {
     in-out property <bool> login-fill-busy;
     // what the user has to answer there meanwhile
     in-out property <string> login-fill-note;
+    // nothing in what it shares with every program: it can be asked for all it has
+    in-out property <bool> login-fill-more;
     // several entries to pick from
     in-out property <[LoginFound]> login-found;
     in-out property <LoginFilled> login-filled;
     callback look-for-logins();
-    // (platform, server, user name)
-    callback login-fill-ask(string, string, string);
+    // (platform, server, user name, in all it has)
+    callback login-fill-ask(string, string, string, bool);
     callback login-fill-pick(int);
     // sign in to a plugin's platform with what is in the fields
     callback connect-platform(string);
