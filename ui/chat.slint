@@ -366,7 +366,9 @@ component LinkCard inherits VerticalLayout {
                 // play button, and the video plays right here, in its place
                 if root.e.has-image || root.e.video: eimg := Rectangle {
                     property <bool> here: AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-link && AppState.player-msg-id == m.id && AppState.player-url == root.e.url;
-                    height: root.e.has-image ? root.e.image-h : 299px;
+                    // (as high as it is in a card with all its width, a phone's has less)
+                    property <length> all: root.e.wide ? 560px : 420px;
+                    height: (root.e.has-image ? root.e.image-h : 299px) * (min(self.all, root.room) - 28px) / (self.all - 28px);
                     border-radius: Theme.r-sm;
                     background: #000000;
                     clip: true;
