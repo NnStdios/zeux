@@ -192,6 +192,14 @@ export struct Reactor {
     color: color,
 }
 
+// one of the verifications the account dialog isn't showing now
+export struct CheckRow {
+    account: string,
+    check: string,
+    who: string,
+    what: string,
+}
+
 // a login a password manager has for the server (`at`: its place there)
 export struct LoginFound {
     at: int,
@@ -2432,6 +2440,10 @@ export global AppState {
     in-out property <string> e2ee-text;
     // somebody else being verified, by name ("": your own sessions)
     in-out property <string> e2ee-with;
+    // the other side is an account of this Zeux, and whether its emoji are the same
+    in-out property <string> e2ee-twin;
+    // the others under way
+    in-out property <[CheckRow]> e2ee-others;
     in-out property <[string]> e2ee-emojis;
     // their names, in the same order
     in-out property <[string]> e2ee-emoji-names;

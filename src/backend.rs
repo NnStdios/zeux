@@ -6,6 +6,7 @@
 //! servers are its servers, Matrix DMs are its DMs. Everything here runs on the UI thread: the
 //! hub wakes it with `invoke_from_event_loop` and [`pump`] takes the batch.
 
+use crate::checks::{Checks, Now};
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -92,6 +93,8 @@ struct Net {
     reply_event: Option<String>,
     /// The account shown in the account dialog.
     dialog: Option<String>,
+    /// What the accounts' encryption asks, which that dialog shows.
+    checks: Checks,
     /// Profile 0 is the real profile.
     real: bool,
     /// A login is under way: switch to the real profile when it works.
@@ -1687,6 +1690,7 @@ pub fn start(app: &mut App) {
             indexes: HashMap::new(),
             reply_event: None,
             dialog: None,
+            checks: Checks::default(),
             real: false,
             switch_on_login: false,
             found: None,
@@ -2477,6 +2481,7 @@ fn drop_account(ui: &AppWindow, id: &str) {
         n.read_to.retain(|k, _| k.0 != id);
         n.news.retain(|k, _| k.0 != id);
         n.news_asked.retain(|k, _| k.0 != id);
+        n.checks.forget(id);
         if n.dialog.as_deref() == Some(id) {
             n.dialog = None;
         }
@@ -2827,10 +2832,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     st(ui).set_media_fetching("".into());
                 }
             }
-            Event::E2ee { account, status, step, with } => {
-                st(ui).set_e2ee_with(with.into());
-                e2ee_event(ui, &account, status, step)
-            }
+            Event::E2ee { account, status, step, with, check } => e2ee_event(ui, &account, &check, &with, status, step),
             Event::Trust { user, trust, .. } => {
                 let s = st(ui);
                 if s.get_user().handle == user.as_str() {
@@ -3876,14 +3878,16 @@ pub fn block_state(app: &App, ui: &AppWindow) {
     });
     // whether they are verified, for the same people
     s.set_user_trust("".into());
-    if can && let Some(a) = verifier(app) {
+    if can && let Some(a) = verifier(app, &u.handle) {
         account_cmd(&a, AccountCommand::E2ee(E2eeAction::TrustOf(u.handle.to_string())));
     }
 }
 
-/// The Matrix account that verifies people: the open chat's, else this profile's first.
-fn verifier(app: &App) -> Option<String> {
-    let all = matrix_accounts();
+/// The Matrix account that verifies somebody: the open chat's, else this profile's first. Not
+/// their own, which may be here too.
+fn verifier(app: &App, who: &str) -> Option<String> {
+    let theirs = with_net(|n| n.accounts.iter().filter(|a| a.handle == who).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    let all: Vec<String> = matrix_accounts().into_iter().filter(|a| !theirs.contains(a)).collect();
     room_key(app).map(|k| k.0).filter(|a| all.contains(a)).or_else(|| all.into_iter().next())
 }
 
@@ -3892,16 +3896,11 @@ fn verifier(app: &App) -> Option<String> {
 pub fn verify_user(app: &App, ui: &AppWindow) {
     let s = st(ui);
     let who = s.get_user().handle.to_string();
-    let Some(id) = verifier(app) else { return };
-    let Some(row) = with_net(|n| n.accounts.iter().position(|a| a.id == id).map(|i| ui_account(i, &n.accounts[i]))).flatten() else { return };
+    let Some(id) = verifier(app, &who) else { return };
     s.set_show_user(false);
     s.set_show_user_menu(false);
-    with_net(|n| n.dialog = Some(id.clone()));
-    s.set_account_shown(row);
-    s.set_e2ee_with(s.get_user().name);
-    s.set_e2ee_step("waiting".into());
-    s.set_e2ee_text(format!("Asking {who}…").into());
-    s.set_show_account(true);
+    with_net(|n| n.checks.put(&id, "waiting", &format!("Asking {who}…"), &s.get_user().name));
+    show_check(ui);
     account_cmd(&id, AccountCommand::E2ee(E2eeAction::VerifyUser(who)));
 }
 
@@ -8734,19 +8733,18 @@ pub fn call_name(app: &App, ui: &AppWindow) -> String {
 
 /// Settings → Accounts: a row's "⋯".
 pub fn account_open(app: &mut App, ui: &AppWindow, account: &str) {
-    let s = st(ui);
     if !is_real(app) {
         toast(ui, "That's a demo account: add a real one with + Matrix / + Mumble.");
         return;
     }
-    let Some((acc, row)) = with_net(|n| n.accounts.iter().position(|a| a.id == account).map(|i| (n.accounts[i].clone(), ui_account(i, &n.accounts[i])))).flatten() else { return };
-    with_net(|n| n.dialog = Some(acc.id.clone()));
-    s.set_account_shown(row);
-    let st0 = with_net(|n| n.e2ee.get(&acc.id).cloned()).flatten().unwrap_or_default();
-    set_status(ui, &st0);
-    s.set_e2ee_step("idle".into());
-    s.set_e2ee_text("".into());
-    s.set_show_account(true);
+    let Some(acc) = with_net(|n| {
+        n.checks.open(account);
+        n.accounts.iter().find(|a| a.id == account).cloned()
+    })
+    .flatten() else {
+        return;
+    };
+    show_check(ui);
     if caps(acc.protocol).e2ee {
         account_cmd(&acc.id, AccountCommand::E2ee(E2eeAction::Status));
     }
@@ -8827,7 +8825,11 @@ pub fn sign_in_again(app: &mut App, ui: &AppWindow, account: &str) {
 pub fn verify_session(app: &mut App, ui: &AppWindow) {
     let Some(account) = with_net(|n| n.open.as_ref().map(|(a, _)| a.clone())).flatten() else { return };
     account_open(app, ui, &account);
-    st(ui).set_e2ee_step("verify".into());
+    // (unless one is under way)
+    if st(ui).get_e2ee_step() == "idle" {
+        with_net(|n| n.checks.put(&account, "verify", "", ""));
+        show_check(ui);
+    }
 }
 
 fn set_status(ui: &AppWindow, st0: &core::E2eeStatus) {
@@ -8837,51 +8839,76 @@ fn set_status(ui: &AppWindow, st0: &core::E2eeStatus) {
     s.set_e2ee_identity(st0.identity);
 }
 
-fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2eeStep) {
-    with_net(|n| n.e2ee.insert(account.to_string(), status.clone()));
+/// A step of an account's encryption came (`checks`).
+fn e2ee_event(ui: &AppWindow, account: &str, check: &str, with: &str, status: core::E2eeStatus, step: E2eeStep) {
+    with_net(|n| n.e2ee.insert(account.to_string(), status));
     chat_lock(ui);
-    let s = st(ui);
-    let shown = with_net(|n| n.dialog.as_deref() == Some(account)).unwrap_or(false) && s.get_show_account();
-    if matches!(step, E2eeStep::Status) {
-        if shown {
-            set_status(ui, &status);
+    let open = st(ui).get_show_account();
+    match with_net(|n| n.checks.came(account, check, with, step, open)).unwrap_or(Now::Nothing) {
+        // (the two lines over the steps follow)
+        Now::Nothing if open && with_net(|n| n.dialog.as_deref() == Some(account)).unwrap_or(false) => show_check(ui),
+        Now::Nothing => {}
+        Now::Show => show_check(ui),
+        Now::Say(text) => {
+            // (it's off the list)
+            if open {
+                show_check(ui);
+            }
+            toast(ui, &text);
         }
-        return;
     }
-    // these need the user: open the dialog for them
-    let wants_user = matches!(step, E2eeStep::Setup | E2eeStep::Verify | E2eeStep::Incoming(_) | E2eeStep::Sas(_) | E2eeStep::Key(_));
-    if !shown && !wants_user {
-        return;
-    }
-    if !shown {
-        let (row, id) = match with_net(|n| n.accounts.iter().position(|a| a.id == account).map(|i| (ui_account(i, &n.accounts[i]), n.accounts[i].id.clone()))).flatten() {
-            Some(x) => x,
-            None => return,
+}
+
+/// The account dialog with what `checks` says it shows; it opens if it's closed.
+fn show_check(ui: &AppWindow) {
+    let s = st(ui);
+    let all = with_net(|n| {
+        let now = n.checks.now();
+        let row = n.accounts.iter().position(|a| a.id == now.account).map(|i| ui_account(i, &n.accounts[i]))?;
+        let handle = |id: &str| n.accounts.iter().find(|a| a.id == id).map(|a| a.handle.clone()).unwrap_or_default();
+        let others: Vec<CheckRow> = n
+            .checks
+            .others()
+            .into_iter()
+            .map(|i| CheckRow { account: i.account.as_str().into(), check: i.check.as_str().into(), who: handle(&i.account).into(), what: about(i).into() })
+            .collect();
+        let twin = match (now.step, n.checks.twin(), n.checks.twin_same()) {
+            ("sas", Some(t), Some(true)) => format!("{} is in this Zeux too, and shows the same emoji: they match.", handle(&t.account)),
+            ("sas", Some(t), Some(false)) => format!("{} is in this Zeux too, and shows other emoji: they don't match.", handle(&t.account)),
+            _ => String::new(),
         };
-        with_net(|n| n.dialog = Some(id));
-        s.set_account_shown(row);
-        s.set_show_account(true);
-    }
+        let status = n.e2ee.get(&now.account).cloned().unwrap_or_default();
+        n.dialog = Some(now.account.clone());
+        Some((now, row, others, twin, status))
+    });
+    let Some((now, row, others, twin, status)) = all.flatten() else { return };
+    s.set_account_shown(row);
     set_status(ui, &status);
-    let (name, text, emojis): (&str, String, Vec<SharedString>) = match step {
-        E2eeStep::Idle | E2eeStep::Status => ("idle", String::new(), vec![]),
-        E2eeStep::Setup => ("setup", String::new(), vec![]),
-        E2eeStep::Verify => ("verify", String::new(), vec![]),
-        E2eeStep::Key(k) => ("key", k, vec![]),
-        E2eeStep::Incoming(t) => ("incoming", t, vec![]),
-        E2eeStep::Waiting(t) if s.get_e2ee_step() == "confirmed" => ("confirmed", t, vec![]),
-        E2eeStep::Waiting(t) => ("waiting", t, vec![]),
-        E2eeStep::Sas(e) => ("sas", String::new(), e.into_iter().map(SharedString::from).collect()),
-        E2eeStep::Done(t) => ("done", t, vec![]),
-        E2eeStep::Error(t) => ("error", t, vec![]),
-    };
-    s.set_e2ee_step(name.into());
-    s.set_e2ee_text(text.into());
+    s.set_e2ee_with(now.with.into());
+    s.set_e2ee_text(now.text.into());
+    s.set_e2ee_twin(twin.into());
     // "🚀 Rocket" → the symbol for the big row, the name under it
-    let split = |e: &SharedString| e.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_else(|| (e.to_string(), String::new()));
-    let (syms, names): (Vec<SharedString>, Vec<SharedString>) = emojis.iter().map(split).map(|(a, b)| (a.into(), b.into())).unzip();
+    let split = |e: &String| e.split_once(' ').map(|(a, b)| (SharedString::from(a), SharedString::from(b))).unwrap_or_else(|| (e.into(), SharedString::new()));
+    let (syms, names): (Vec<SharedString>, Vec<SharedString>) = now.emojis.iter().map(split).unzip();
     s.set_e2ee_emojis(model(syms));
     s.set_e2ee_emoji_names(model(names));
+    s.set_e2ee_others(model(others));
+    s.set_e2ee_step(now.step.into());
+    s.set_show_account(true);
+}
+
+/// What one of the dialog's list is about.
+fn about(i: &crate::checks::Item) -> String {
+    let who = if i.with.is_empty() { "another session" } else { i.with.as_str() };
+    match i.step {
+        "incoming" => format!("{who} asks to verify"),
+        "sas" => format!("Emoji to compare with {who}"),
+        "waiting" if i.check.is_empty() => i.text.clone(),
+        "waiting" | "confirmed" => format!("Waiting for {who}"),
+        "key" => "A recovery key to save".into(),
+        "setup" => "No recovery key yet".into(),
+        _ => "This session isn't verified".into(),
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -8942,6 +8969,18 @@ pub fn account_action(action: &str, text: &str) {
     }
     let Some(id) = with_net(|n| n.dialog.clone()).flatten() else { return };
     let e2ee = |a: E2eeAction| account_cmd(&id, AccountCommand::E2ee(a));
+    // an answer to these checks, which may be another account's too
+    let tell = |to: Option<Vec<crate::checks::Of>>, a: fn(String) -> E2eeAction| {
+        for (account, check) in to.unwrap_or_default() {
+            account_cmd(&account, AccountCommand::E2ee(a(check)));
+        }
+    };
+    // the account itself is at this step now
+    let put = |step: &'static str, text: &str| {
+        with_net(|n| n.checks.put(&id, step, text, ""));
+        show_check(&ui);
+    };
+    let check = || with_net(|n| n.checks.now().check).unwrap_or_default();
     match action {
         "add-server" => {
             let name = with_net(|n| n.accounts.iter().find(|a| a.id == id).map(|a| a.handle.clone())).flatten().unwrap_or_default();
@@ -8952,8 +8991,15 @@ pub fn account_action(action: &str, text: &str) {
             s.set_show_add_account(true);
         }
         "idle" => {
-            s.set_e2ee_step("idle".into());
+            with_net(|n| n.checks.seen());
+            show_check(&ui);
             e2ee(E2eeAction::Status);
+        }
+        // one of the list (its account, its check)
+        "show-check" => {
+            let (account, check) = text.split_once('\u{1f}').unwrap_or((text, ""));
+            with_net(|n| n.checks.pick(account, check));
+            show_check(&ui);
         }
         "sessions" => {
             s.set_sessions(model(vec![]));
@@ -8980,7 +9026,7 @@ pub fn account_action(action: &str, text: &str) {
             s.set_show_account(false);
             own_page(&ui, &id, "");
         }
-        "show-verify" => s.set_e2ee_step("verify".into()),
+        "show-verify" => put("verify", ""),
         "setup-recovery" => e2ee(E2eeAction::SetupRecovery),
         "new-recovery" => e2ee(E2eeAction::NewRecoveryKey),
         "recover" => {
@@ -8988,25 +9034,26 @@ pub fn account_action(action: &str, text: &str) {
                 e2ee(E2eeAction::Recover(text.to_string()));
             }
         }
-        "verify-device" => e2ee(E2eeAction::VerifyWithDevice),
-        "accept" => e2ee(E2eeAction::AcceptIncoming),
+        "verify-device" => {
+            put("waiting", "Asking your other sessions…");
+            e2ee(E2eeAction::VerifyWithDevice);
+        }
+        "accept" => e2ee(E2eeAction::AcceptIncoming(check())),
         "confirm" => {
-            e2ee(E2eeAction::SasConfirm);
-            s.set_e2ee_step("confirmed".into());
-            let with = s.get_e2ee_with();
-            s.set_e2ee_text(format!("Waiting for {} to confirm…", if with.is_empty() { "the other session" } else { with.as_str() }).into());
+            tell(with_net(|n| n.checks.confirm()), E2eeAction::SasConfirm);
+            show_check(&ui);
         }
-        // a check nobody looks at any longer ends on the other side too, unless our part is done
         "close" => {
-            if matches!(s.get_e2ee_step().as_str(), "incoming" | "waiting" | "sas") {
-                e2ee(E2eeAction::Cancel);
+            let (to, more) = with_net(|n| n.checks.close()).unwrap_or_default();
+            tell(Some(to), E2eeAction::Cancel);
+            if more {
+                show_check(&ui);
             }
-            s.set_e2ee_step("idle".into());
         }
-        "mismatch" => e2ee(E2eeAction::SasMismatch),
+        "mismatch" => e2ee(E2eeAction::SasMismatch(check())),
         "cancel" => {
-            e2ee(E2eeAction::Cancel);
-            s.set_e2ee_step("idle".into());
+            tell(with_net(|n| n.checks.cancel()), E2eeAction::Cancel);
+            show_check(&ui);
         }
         "save-key" => {
             // the key on screen, if the caller didn't pass it
@@ -9035,16 +9082,14 @@ pub fn account_action(action: &str, text: &str) {
         "export-keys" => {
             let path = pick_file(true, "element-keys.txt");
             if !path.is_empty() {
-                s.set_e2ee_step("waiting".into());
-                s.set_e2ee_text("Exporting room keys…".into());
+                put("waiting", "Exporting room keys…");
                 e2ee(E2eeAction::ExportKeys { path, passphrase: text.to_string() });
             }
         }
         "import-keys" => {
             let path = pick_file(false, "");
             if !path.is_empty() {
-                s.set_e2ee_step("waiting".into());
-                s.set_e2ee_text("Importing room keys…".into());
+                put("waiting", "Importing room keys…");
                 e2ee(E2eeAction::ImportKeys { path, passphrase: text.to_string() });
             }
         }

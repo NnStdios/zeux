@@ -5,9 +5,13 @@ use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::verification::{SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-use matrix_sdk::ruma::UserId;
+use matrix_sdk::Room;
+use matrix_sdk::ruma::events::key::verification::cancel::{CancelCode, KeyVerificationCancelEventContent};
+use matrix_sdk::ruma::events::relation::Reference;
+use matrix_sdk::ruma::{OwnedEventId, OwnedUserId, UserId};
 use zeux_core::{E2eeStatus, E2eeStep, Event, Events, Trust};
 
 pub async fn status(client: &Client) -> E2eeStatus {
@@ -21,13 +25,13 @@ pub async fn status(client: &Client) -> E2eeStatus {
 }
 
 pub async fn send(client: &Client, events: &Events, account: &str, step: E2eeStep) {
-    send_with(client, events, account, "", step).await;
+    send_of(client, events, account, "", "", step).await;
 }
 
-/// The same while somebody else is verified (`with`: their name).
-pub async fn send_with(client: &Client, events: &Events, account: &str, with: &str, step: E2eeStep) {
+/// The same of one check (`check`: its id), with somebody else (`with`: their name) or not.
+async fn send_of(client: &Client, events: &Events, account: &str, check: &str, with: &str, step: E2eeStep) {
     let status = status(client).await;
-    events.send(Event::E2ee { account: account.to_string(), status, step, with: with.to_string() });
+    events.send(Event::E2ee { account: account.to_string(), status, step, with: with.to_string(), check: check.to_string() });
 }
 
 /// Whether somebody is verified. Their keys are asked for if nothing is known of them yet.
@@ -76,6 +80,89 @@ pub enum VerifyCmd {
     Confirm,
     Mismatch,
     Cancel,
+    /// It was answered or ended elsewhere (only [`late`] has to be told).
+    Over,
+}
+
+/// What came about checks.
+pub enum News {
+    /// Somebody, or another session, asks.
+    Asked(VerificationRequest),
+    /// The same, but matrix-sdk dropped it: it does that while it doesn't know the device that
+    /// asks, as in a chat that isn't encrypted.
+    Dropped { room: Room, id: OwnedEventId, from: OwnedUserId },
+    /// One in a chat was answered or ended.
+    Over(OwnedEventId),
+    /// The user said yes to a dropped one: they're asked back.
+    AskBack(OwnedUserId),
+    /// Our request was dropped there, and they ask back.
+    AsksBack(OwnedUserId),
+}
+
+/// Why a dropped request is ended: the other way round follows.
+const BACK: &str = "com.nnstdios.zeux.ask_back";
+
+/// The checks that are under way, by their ids.
+#[derive(Default)]
+pub struct Checks {
+    all: HashMap<String, Check>,
+    /// Who asks back what the user asked them: that needs no second yes.
+    back: HashMap<OwnedUserId, Instant>,
+}
+
+struct Check {
+    with: OwnedUserId,
+    /// They asked.
+    theirs: bool,
+    cmds: mpsc::UnboundedSender<VerifyCmd>,
+}
+
+impl Checks {
+    /// One more: what the user says to it. None: it's known.
+    pub fn add(&mut self, id: &str, with: &UserId, theirs: bool) -> Option<mpsc::UnboundedReceiver<VerifyCmd>> {
+        // (those that ended don't listen any more)
+        self.all.retain(|_, c| !c.cmds.is_closed());
+        if self.all.contains_key(id) {
+            return None;
+        }
+        let (cmds, rx) = mpsc::unbounded_channel();
+        self.all.insert(id.to_string(), Check { with: with.to_owned(), theirs, cmds });
+        Some(rx)
+    }
+
+    pub fn tell(&self, id: &str, cmd: VerifyCmd) {
+        if let Some(c) = self.all.get(id) {
+            let _ = c.cmds.send(cmd);
+        }
+    }
+
+    /// They will ask back, or have already: that's a yes then.
+    pub fn asks_back(&mut self, who: OwnedUserId) {
+        match self.all.values().find(|c| c.theirs && c.with == who && !c.cmds.is_closed()) {
+            Some(c) => drop(c.cmds.send(VerifyCmd::Accept)),
+            None => drop(self.back.insert(who, Instant::now())),
+        }
+    }
+
+    /// Whether a request of theirs is what the user asked them before.
+    pub fn is_back(&mut self, who: &UserId) -> bool {
+        self.back.remove(who).is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+    }
+
+    /// The user wants to verify somebody, with whom a check may be under way already. A second one
+    /// would end both (matrix-sdk allows one with each), so if they asked, that's the yes to
+    /// it: `true`, and nothing is left to do. One of ours is given up for the new one.
+    pub async fn settle(&mut self, with: &UserId) -> bool {
+        let mut answered = false;
+        for c in self.all.values().filter(|c| c.with == with && !c.cmds.is_closed()) {
+            if c.theirs {
+                answered |= c.cmds.send(VerifyCmd::Accept).is_ok();
+            } else if c.cmds.send(VerifyCmd::Cancel).is_ok() {
+                let _ = tokio::time::timeout(Duration::from_secs(10), c.cmds.closed()).await;
+            }
+        }
+        answered
+    }
 }
 
 fn sas_emojis(sas: &SasVerification) -> Option<Vec<String>> {
@@ -85,35 +172,74 @@ fn sas_emojis(sas: &SasVerification) -> Option<Vec<String>> {
 /// How long the other session has to start the emojis itself, when it asked: then we do.
 const THEIR_TURN: Duration = Duration::from_secs(2);
 
+/// A request that matrix-sdk dropped ([`News::Dropped`]), until the user says something to it. Yes:
+/// it's ended, and they are asked instead, which also gets the keys that were missing.
+#[allow(clippy::too_many_arguments)]
+pub async fn late(client: Client, events: Events, account: String, room: Room, id: OwnedEventId, from: OwnedUserId, news: mpsc::UnboundedSender<News>, mut cmds: mpsc::UnboundedReceiver<VerifyCmd>) {
+    let with = name_of(&client, &from).await;
+    let step = |check: &str, s: E2eeStep| {
+        let (c, e, a, w, id) = (client.clone(), events.clone(), account.clone(), with.clone(), check.to_string());
+        async move { send_of(&c, &e, &a, &id, &w, s).await }
+    };
+    step(id.as_str(), E2eeStep::Incoming(format!("{with} ({from}) wants to verify that you are you."))).await;
+    let yes = loop {
+        match cmds.recv().await {
+            Some(VerifyCmd::Accept) => break true,
+            Some(VerifyCmd::Cancel) => break false,
+            Some(VerifyCmd::Over) => return step(id.as_str(), E2eeStep::Idle).await,
+            None => return,
+            Some(_) => {}
+        }
+    };
+    if yes {
+        step("", E2eeStep::Waiting(format!("Asking {with}…"))).await;
+    }
+    let (why, code) = if yes { ("Asking the other way round", CancelCode::from(BACK)) } else { ("Declined", CancelCode::User) };
+    let sent = room.send(KeyVerificationCancelEventContent::new(why.into(), code, Reference::new(id.clone()))).await;
+    step(id.as_str(), E2eeStep::Idle).await;
+    match sent {
+        Ok(_) if yes => drop(news.send(News::AskBack(from))),
+        Err(e) if yes => step("", E2eeStep::Error(format!("Couldn't answer: {e}"))).await,
+        _ => {}
+    }
+}
+
 /// Runs one verification from request to done. One that somebody else asked for waits for
-/// `Accept` first. When either side cancels, at any step, it's over on both.
-pub async fn flow(client: Client, events: Events, account: String, request: VerificationRequest, mut cmds: mpsc::UnboundedReceiver<VerifyCmd>) {
+/// `Accept` first, unless the user wanted it before (`wanted`). When either side cancels, at any
+/// step, it's over on both.
+pub async fn flow(client: Client, events: Events, account: String, request: VerificationRequest, wanted: bool, news: mpsc::UnboundedSender<News>, mut cmds: mpsc::UnboundedReceiver<VerifyCmd>) {
     // (somebody else, by name; the other side, as the texts have it)
     let with = if request.is_self_verification() { String::new() } else { name_of(&client, request.other_user_id()).await };
     let other = if with.is_empty() { "the other session" } else { with.as_str() };
     let their = if with.is_empty() { "The other session" } else { with.as_str() };
     let step = |s: E2eeStep| {
-        let (c, e, a, w) = (client.clone(), events.clone(), account.clone(), with.clone());
-        async move { send_with(&c, &e, &a, &w, s).await }
+        let (c, e, a, w, id) = (client.clone(), events.clone(), account.clone(), with.clone(), request.flow_id().to_string());
+        async move { send_of(&c, &e, &a, &id, &w, s).await }
     };
     // (listened to before anything is sent: the answer may come at once)
     let mut changes = request.changes();
     if !request.we_started() {
-        let who = if request.is_self_verification() { "Another of your sessions wants to verify this one.".to_string() } else { format!("{with} ({}) wants to verify that you are you.", request.other_user_id()) };
-        step(E2eeStep::Incoming(who)).await;
-        loop {
-            tokio::select! {
-                st = changes.next() => match st {
-                    // they gave up, or another session of ours took it
-                    Some(VerificationRequestState::Cancelled(_) | VerificationRequestState::Done) => { step(E2eeStep::Idle).await; return; }
-                    Some(_) => {}
-                    None => return,
-                },
-                c = cmds.recv() => match c {
-                    Some(VerifyCmd::Accept) => break,
-                    Some(VerifyCmd::Cancel) => { let _ = request.cancel().await; step(E2eeStep::Idle).await; return; }
-                    None => { let _ = request.cancel().await; return; }
-                    Some(_) => {}
+        // (over before it was shown)
+        if request.is_cancelled() || request.is_done() {
+            return;
+        }
+        if !wanted {
+            let who = if request.is_self_verification() { "Another of your sessions wants to verify this one.".to_string() } else { format!("{with} ({}) wants to verify that you are you.", request.other_user_id()) };
+            step(E2eeStep::Incoming(who)).await;
+            loop {
+                tokio::select! {
+                    st = changes.next() => match st {
+                        // they gave up, or another session of ours took it
+                        Some(VerificationRequestState::Cancelled(_) | VerificationRequestState::Done) => { step(E2eeStep::Idle).await; return; }
+                        Some(_) => {}
+                        None => return,
+                    },
+                    c = cmds.recv() => match c {
+                        Some(VerifyCmd::Accept) => break,
+                        Some(VerifyCmd::Cancel) => { let _ = request.cancel().await; step(E2eeStep::Idle).await; return; }
+                        None => { let _ = request.cancel().await; return; }
+                        Some(_) => {}
+                    }
                 }
             }
         }
@@ -129,6 +255,13 @@ pub async fn flow(client: Client, events: Events, account: String, request: Veri
             VerificationRequestState::Transitioned { verification: Verification::SasV1(s) } => break s,
             VerificationRequestState::Ready { .. } => true,
             VerificationRequestState::Done => { step(E2eeStep::Done("Verified".into())).await; return; }
+            VerificationRequestState::Cancelled(c) if c.cancel_code().as_str() == BACK => {
+                // (their request comes: the user goes on waiting)
+                step_back(&client, &events, &account, &with).await;
+                let _ = news.send(News::AsksBack(request.other_user_id().to_owned()));
+                step(E2eeStep::Idle).await;
+                return;
+            }
             VerificationRequestState::Cancelled(c) => { step(E2eeStep::Error(format!("Cancelled: {}", c.reason()))).await; return; }
             _ => false,
         };
@@ -174,6 +307,11 @@ pub async fn flow(client: Client, events: Events, account: String, request: Veri
         let user = request.other_user_id();
         events.send(Event::Trust { account, user: user.to_string(), trust: trust_of(&client, user).await });
     }
+}
+
+/// Our request was dropped there: the account waits for theirs.
+async fn step_back(client: &Client, events: &Events, account: &str, with: &str) {
+    send_of(client, events, account, "", with, E2eeStep::Waiting(format!("Waiting for {with}…"))).await;
 }
 
 /// The emojis of one started verification, until its end. Both sides may have started one at the
@@ -238,7 +376,7 @@ async fn compare<F: Future<Output = ()>>(
                     step(E2eeStep::Error("The emojis didn't match: verification cancelled".into())).await;
                     return None;
                 }
-                Some(VerifyCmd::Accept) => {}
+                Some(VerifyCmd::Accept | VerifyCmd::Over) => {}
                 Some(VerifyCmd::Cancel) => {
                     let _ = sas.cancel().await;
                     let _ = request.cancel().await;
@@ -252,5 +390,42 @@ async fn compare<F: Future<Output = ()>>(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_sdk::ruma::user_id;
+
+    #[tokio::test]
+    async fn checks_beside_each_other() {
+        let (ana, bo) = (user_id!("@ana:example.org"), user_id!("@bo:example.org"));
+        let mut all = Checks::default();
+        let mut with_ana = all.add("1", ana, true).unwrap();
+        let mut with_bo = all.add("2", bo, false).unwrap();
+        assert!(all.add("1", ana, true).is_none());
+        // an answer is for one of them, and another check ends none
+        all.tell("2", VerifyCmd::Confirm);
+        all.tell("3", VerifyCmd::Cancel);
+        assert!(matches!(with_bo.try_recv(), Ok(VerifyCmd::Confirm)));
+        assert!(matches!(with_ana.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        // she asked: to want the same is a yes
+        assert!(all.settle(ana).await);
+        assert!(matches!(with_ana.try_recv(), Ok(VerifyCmd::Accept)));
+        // he was asked already: that is given up first
+        let given_up = tokio::spawn(async move { matches!(with_bo.recv().await, Some(VerifyCmd::Cancel)) });
+        assert!(!all.settle(bo).await);
+        assert!(given_up.await.unwrap());
+        assert!(all.add("4", bo, false).is_some());
+        assert_eq!(all.all.len(), 2);
+        // what the user asked comes back the other way round: once, and only from them
+        all.asks_back(bo.to_owned());
+        assert!(!all.is_back(ana));
+        assert!(all.is_back(bo) && !all.is_back(bo));
+        // or it was there already
+        let mut again = all.add("5", bo, true).unwrap();
+        all.asks_back(bo.to_owned());
+        assert!(matches!(again.try_recv(), Ok(VerifyCmd::Accept)) && !all.is_back(bo));
     }
 }

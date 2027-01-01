@@ -358,7 +358,7 @@ export component AccountDialog inherits Glass {
 
             if step == "sas": VerticalLayout {
                 spacing: 12px;
-                Line { text: AppState.e2ee-with == "" ? "Do these emoji show on the other session, in the same order?" : "Do the same emoji show for " + AppState.e2ee-with + ", in the same order? Ask them another way than in this chat: in person, or in a call."; }
+                Line { text: AppState.e2ee-twin != "" ? AppState.e2ee-twin : AppState.e2ee-with == "" ? "Do these emoji show on the other session, in the same order?" : "Do the same emoji show for " + AppState.e2ee-with + ", in the same order? Ask them another way than in this chat: in person, or in a call."; }
                 // seven in a row, or four and three where they don't fit
                 emojis := Rectangle {
                     property <int> across: Theme.phone ? 4 : 7;
@@ -403,6 +403,36 @@ export component AccountDialog inherits Glass {
                 HorizontalLayout {
                     alignment: end;
                     Button { text: "OK"; clicked => { AppState.account-action("idle", ""); } }
+                }
+            }
+
+            if AppState.e2ee-others.length > 0: VerticalLayout {
+                spacing: 6px;
+                Label { text: "ALSO WAITING"; }
+                Rectangle {
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                    background: Theme.glass;
+                    VerticalLayout {
+                        padding: 4px;
+                        for o in AppState.e2ee-others: Rectangle {
+                            height: 34px;
+                            border-radius: Theme.r-sm;
+                            background: ota.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                Text { text: o.what; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Text { text: o.who; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
+                            }
+                            ota := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.account-action("show-check", o.account + "\u{1f}" + o.check); }
+                            }
+                        }
+                    }
                 }
             }
 

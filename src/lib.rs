@@ -15,6 +15,7 @@ mod backend;
 mod browser;
 mod caret;
 mod calls;
+mod checks;
 mod back;
 mod commands;
 mod callview;

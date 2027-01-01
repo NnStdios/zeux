@@ -437,7 +437,9 @@ struct Account {
     blocked: HashSet<OwnedUserId>,
     /// just signed in: walk the user through encryption after the first sync
     onboarding: bool,
-    verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
+    verify: e2ee::Checks,
+    /// What its checks say to the account.
+    checks: Option<mpsc::UnboundedSender<e2ee::News>>,
     /// Pictures fetched at once (the rest wait their turn).
     fetches: Arc<tokio::sync::Semaphore>,
     /// The last message or file handed to the send queue: the next one waits for it, so they
@@ -487,7 +489,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: Default::default(), checks: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -558,31 +560,46 @@ impl Account {
         let mut republish: Option<Pin<Box<tokio::time::Sleep>>> = None;
         // verification requests from the account's other sessions
         let (req_tx, mut req_rx) = mpsc::unbounded_channel();
+        self.checks = Some(req_tx.clone());
         let tx = req_tx.clone();
         self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent, client: Client| {
             let tx = tx.clone();
             async move {
                 if let Some(r) = client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await {
-                    let _ = tx.send(r);
+                    let _ = tx.send(e2ee::News::Asked(r));
                 }
             }
         });
         // and from other people, which come as messages of a chat with them
-        let (tx, me) = (req_tx, self.me.clone());
-        self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent, client: Client| {
+        let (tx, me) = (req_tx.clone(), self.me.clone());
+        self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent, room: Room, client: Client| {
             let (tx, me) = (tx.clone(), me.clone());
             async move {
                 let MessageType::VerificationRequest(r) = &ev.content.msgtype else { return };
                 if ev.sender == me || r.to != me {
                     return;
                 }
-                // (one that was answered, given up or is too old isn't there any more)
-                if let Some(r) = client.encryption().get_verification_request(&ev.sender, &ev.event_id).await
-                    && !r.is_done() && !r.is_cancelled() && !r.is_ready()
-                {
-                    let _ = tx.send(r);
+                match client.encryption().get_verification_request(&ev.sender, &ev.event_id).await {
+                    // (one that was answered or given up)
+                    Some(r) if r.is_done() || r.is_cancelled() || r.is_ready() => {}
+                    Some(r) => drop(tx.send(e2ee::News::Asked(r))),
+                    // (a request is good for ten minutes)
+                    None if ev.origin_server_ts.to_system_time().and_then(|t| t.elapsed().ok()).is_none_or(|t| t < Duration::from_secs(600)) => {
+                        let _ = tx.send(e2ee::News::Dropped { room, id: ev.event_id, from: ev.sender });
+                    }
+                    None => {}
                 }
             }
+        });
+        // those matrix-sdk doesn't have: what ends them has to be heard here
+        let tx = req_tx.clone();
+        self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::cancel::OriginalSyncKeyVerificationCancelEvent| {
+            let tx = tx.clone();
+            async move { drop(tx.send(e2ee::News::Over(ev.content.relates_to.event_id))) }
+        });
+        self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::ready::OriginalSyncKeyVerificationReadyEvent| {
+            let tx = req_tx.clone();
+            async move { drop(tx.send(e2ee::News::Over(ev.content.relates_to.event_id))) }
         });
         // keys may have become reachable: verified, recovery on, backup on
         let enc = self.client.encryption();
@@ -770,10 +787,7 @@ impl Account {
                 Some(_) = verified_st.next() => self.keys_changed().await,
                 Some(_) = recovery_st.next() => self.keys_changed().await,
                 Some(Ok(_)) = backup_st.next() => self.keys_changed().await,
-                Some(req) = req_rx.recv() => {
-                    // (it waits for the user's yes)
-                    self.start_flow(req);
-                }
+                Some(n) = req_rx.recv() => self.check_news(n).await,
                 u = room_info.recv(), if room_info_open => {
                     let again = match u {
                         Ok(u) => u.reasons.bits() & ROOM_LIST_REASONS != 0,
@@ -1565,7 +1579,7 @@ impl Account {
         if st.verified && st.recovery {
             self.index_keys(true);
         }
-        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status, with: String::new() });
+        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status, with: String::new(), check: String::new() });
         self.retry_all();
     }
 
@@ -1591,15 +1605,39 @@ impl Account {
     }
 
     fn start_flow(&mut self, req: matrix_sdk::encryption::verification::VerificationRequest) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        self.verify = Some(tx);
+        let Some(rx) = self.verify.add(req.flow_id(), req.other_user_id(), !req.we_started()) else { return };
+        let Some(news) = self.checks.clone() else { return };
+        // (else it waits for the user's yes)
+        let wanted = !req.we_started() && self.verify.is_back(req.other_user_id());
         let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
         let ev2 = ev.clone();
         tokio::spawn(async move {
-            e2ee::flow(c, ev, id.clone(), req, rx).await;
+            e2ee::flow(c, ev, id.clone(), req, wanted, news, rx).await;
             // the note in Settings follows
             ev2.send(Event::Notice { account: id, text: String::new() });
         });
+    }
+
+    async fn check_news(&mut self, n: e2ee::News) {
+        use e2ee::News;
+        match n {
+            News::Asked(req) => self.start_flow(req),
+            News::Over(id) => self.verify.tell(id.as_str(), e2ee::VerifyCmd::Over),
+            News::AsksBack(who) => self.verify.asks_back(who),
+            News::AskBack(who) => self.ask_to_verify(&who).await,
+            News::Dropped { room, id, from } => {
+                let Some(rx) = self.verify.add(id.as_str(), &from, true) else { return };
+                let Some(news) = self.checks.clone() else { return };
+                tokio::spawn(e2ee::late(self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), room, id, from, news, rx));
+            }
+        }
+    }
+
+    async fn ask_to_verify(&mut self, who: &UserId) {
+        match e2ee::ask(&self.client, who).await {
+            Ok(req) => self.start_flow(req),
+            Err(e) => e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, E2eeStep::Error(e)).await,
+        }
     }
 
     async fn e2ee(&mut self, a: E2eeAction) {
@@ -1609,7 +1647,8 @@ impl Account {
         match a {
             E2eeAction::Status => {
                 self.note_e2ee().await;
-                spawn_step(step(E2eeStep::Idle)).await;
+                // (what the dialog shows stays: it may be a key to save)
+                spawn_step(step(E2eeStep::Status)).await;
             }
             E2eeAction::SetupRecovery | E2eeAction::NewRecoveryKey => {
                 let fresh = matches!(a, E2eeAction::SetupRecovery);
@@ -1644,6 +1683,10 @@ impl Account {
             }
             E2eeAction::VerifyWithDevice => {
                 let me = self.me.clone();
+                if self.verify.settle(&me).await {
+                    spawn_step(step(E2eeStep::Idle)).await;
+                    return;
+                }
                 let identity = self.client.encryption().get_user_identity(&me).await.ok().flatten();
                 let Some(identity) = identity else {
                     spawn_step(step(E2eeStep::Error("This account has no other verified session yet.".into()))).await;
@@ -1656,11 +1699,12 @@ impl Account {
             }
             E2eeAction::VerifyUser(user) => {
                 let Ok(user) = OwnedUserId::try_from(user) else { return };
-                spawn_step(step(E2eeStep::Waiting(format!("Asking {user}…")))).await;
-                match e2ee::ask(&self.client, &user).await {
-                    Ok(req) => self.start_flow(req),
-                    Err(e) => spawn_step(step(E2eeStep::Error(e))).await,
+                if self.verify.settle(&user).await {
+                    spawn_step(step(E2eeStep::Idle)).await;
+                    return;
                 }
+                spawn_step(step(E2eeStep::Waiting(format!("Asking {user}…")))).await;
+                self.ask_to_verify(&user).await;
             }
             E2eeAction::TrustOf(user) => {
                 let Ok(user) = OwnedUserId::try_from(user) else { return };
@@ -1670,26 +1714,10 @@ impl Account {
                     ev.send(Event::Trust { account, user: user.to_string(), trust });
                 });
             }
-            E2eeAction::AcceptIncoming => {
-                if let Some(tx) = &self.verify {
-                    let _ = tx.send(e2ee::VerifyCmd::Accept);
-                }
-            }
-            E2eeAction::SasConfirm => {
-                if let Some(tx) = &self.verify {
-                    let _ = tx.send(e2ee::VerifyCmd::Confirm);
-                }
-            }
-            E2eeAction::SasMismatch => {
-                if let Some(tx) = &self.verify {
-                    let _ = tx.send(e2ee::VerifyCmd::Mismatch);
-                }
-            }
-            E2eeAction::Cancel => {
-                if let Some(tx) = self.verify.take() {
-                    let _ = tx.send(e2ee::VerifyCmd::Cancel);
-                }
-            }
+            E2eeAction::AcceptIncoming(check) => self.verify.tell(&check, e2ee::VerifyCmd::Accept),
+            E2eeAction::SasConfirm(check) => self.verify.tell(&check, e2ee::VerifyCmd::Confirm),
+            E2eeAction::SasMismatch(check) => self.verify.tell(&check, e2ee::VerifyCmd::Mismatch),
+            E2eeAction::Cancel(check) => self.verify.tell(&check, e2ee::VerifyCmd::Cancel),
             E2eeAction::ExportKeys { path, passphrase } => {
                 let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {

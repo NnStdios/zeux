@@ -941,13 +941,17 @@ pub enum Event {
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
-    /// `with`: somebody else being verified, by name ("": the account's own sessions).
+    /// `with`: somebody else being verified, by name ("": the account's own sessions). `check`:
+    /// which comparing of emojis the step is of, as there may be several ("": of none). Both
+    /// sides of one have the same.
     E2ee {
         account: String,
         status: E2eeStatus,
         step: E2eeStep,
         #[serde(default)]
         with: String,
+        #[serde(default)]
+        check: String,
     },
     /// Whether somebody is who they say (`E2eeAction::TrustOf`; again once they were verified).
     Trust { account: String, user: String, trust: Trust },
@@ -1131,7 +1135,7 @@ pub enum E2eeStep {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum E2eeAction {
-    /// Send the current status (opens the dialog on the UI side).
+    /// Send the current status.
     Status,
     SetupRecovery,
     NewRecoveryKey,
@@ -1142,10 +1146,11 @@ pub enum E2eeAction {
     VerifyUser(String),
     /// Whether somebody else is verified (`Event::Trust`).
     TrustOf(String),
-    AcceptIncoming,
-    SasConfirm,
-    SasMismatch,
-    Cancel,
+    /// An answer to one check (`Event::E2ee`'s `check`).
+    AcceptIncoming(String),
+    SasConfirm(String),
+    SasMismatch(String),
+    Cancel(String),
     ExportKeys { path: String, passphrase: String },
     ImportKeys { path: String, passphrase: String },
 }
