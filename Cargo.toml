@@ -162,6 +162,11 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # (`list_under_pointer`). And in items/text.rs, the ends of a selection can be asked for and
 # moved (`cross_selection::ends`, `drag`). Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
+# Slint's Android backend with three changes, in vendor/i-slint-backend-android-activity/java: the
+# keyboard stays up from one text field to the next (`show_keyboard`, `hide_keyboard`), its place
+# is looked at again once it stopped moving (`checkInsets`), and a field's handle goes when the
+# keyboard does (`look`). Same version as slint.
+i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
 
 # Release: maksimalna brzina pokretanja i mali binary.
 [profile.release]
