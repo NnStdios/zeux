@@ -25,13 +25,41 @@ pub async fn status(client: &Client) -> E2eeStatus {
 }
 
 pub async fn send(client: &Client, events: &Events, account: &str, step: E2eeStep) {
-    send_of(client, events, account, "", "", step).await;
+    send_of(client, events, account, Of::default(), step).await;
 }
 
-/// The same of one check (`check`: its id), with somebody else (`with`: their name) or not.
-async fn send_of(client: &Client, events: &Events, account: &str, check: &str, with: &str, step: E2eeStep) {
+/// The check a step is of: its id, with whom (by name if it's somebody else, and their id), and
+/// which session, if it's one of ours.
+#[derive(Clone, Default)]
+pub struct Of {
+    pub check: String,
+    pub with: String,
+    pub who: String,
+    pub session: String,
+}
+
+impl Of {
+    /// One that is being asked for: it has no id of its own yet.
+    pub fn asking(who: &UserId, with: &str) -> Of {
+        Of { check: format!("ask:{who}"), with: with.into(), who: who.to_string(), session: String::new() }
+    }
+}
+
+/// The same of one check.
+pub async fn send_of(client: &Client, events: &Events, account: &str, of: Of, step: E2eeStep) {
     let status = status(client).await;
-    events.send(Event::E2ee { account: account.to_string(), status, step, with: with.to_string(), check: check.to_string() });
+    let Of { check, with, who, session } = of;
+    events.send(Event::E2ee { account: account.to_string(), status, step, with, check, who, session });
+}
+
+/// What the session on the other side calls itself, once that's known.
+fn session_of(request: &VerificationRequest) -> String {
+    let name = |d: &matrix_sdk_crypto::DeviceData| d.display_name().unwrap_or(d.device_id().as_str()).to_string();
+    match request.state() {
+        VerificationRequestState::Requested { other_device_data, .. } | VerificationRequestState::Ready { other_device_data, .. } => name(&other_device_data),
+        VerificationRequestState::Transitioned { verification: Verification::SasV1(s) } => name(s.other_device()),
+        _ => String::new(),
+    }
 }
 
 /// Whether somebody is verified. Their keys are asked for if nothing is known of them yet.
@@ -50,12 +78,18 @@ pub async fn trust_of(client: &Client, user: &UserId) -> Trust {
     }
 }
 
+const FIRST: &str = "Verify this session first: only then can it vouch for others.";
+
+/// Verifying somebody is signing their key, with one that only a verified session has.
+async fn can_vouch(client: &Client) -> bool {
+    client.encryption().cross_signing_status().await.is_some_and(|s| s.has_user_signing)
+}
+
 /// Asks somebody to compare emojis, in the direct chat with them (which is made if there is none).
 pub async fn ask(client: &Client, user: &UserId) -> Result<VerificationRequest, String> {
     let enc = client.encryption();
-    // (verifying somebody is signing their key, with one that only a verified session has)
-    if !enc.cross_signing_status().await.is_some_and(|s| s.has_user_signing) {
-        return Err("Verify this session first: only then can it vouch for others.".into());
+    if !can_vouch(client).await {
+        return Err(FIRST.into());
     }
     let identity = enc.request_user_identity(user).await.map_err(|e| format!("Couldn't get their keys: {e}"))?;
     let identity = identity.ok_or("They haven't set up encryption, so there is nothing to verify yet.")?;
@@ -177,29 +211,33 @@ const THEIR_TURN: Duration = Duration::from_secs(2);
 #[allow(clippy::too_many_arguments)]
 pub async fn late(client: Client, events: Events, account: String, room: Room, id: OwnedEventId, from: OwnedUserId, news: mpsc::UnboundedSender<News>, mut cmds: mpsc::UnboundedReceiver<VerifyCmd>) {
     let with = name_of(&client, &from).await;
-    let step = |check: &str, s: E2eeStep| {
-        let (c, e, a, w, id) = (client.clone(), events.clone(), account.clone(), with.clone(), check.to_string());
-        async move { send_of(&c, &e, &a, &id, &w, s).await }
+    let asking = Of::asking(&from, &with);
+    let asked = Of { check: id.to_string(), ..asking.clone() };
+    let step = |of: &Of, s: E2eeStep| {
+        let (c, e, a, of) = (client.clone(), events.clone(), account.clone(), of.clone());
+        async move { send_of(&c, &e, &a, of, s).await }
     };
-    step(id.as_str(), E2eeStep::Incoming(format!("{with} ({from}) wants to verify that you are you."))).await;
+    step(&asked, E2eeStep::Incoming(format!("{with} ({from}) wants to verify that you are you."))).await;
     let yes = loop {
         match cmds.recv().await {
-            Some(VerifyCmd::Accept) => break true,
+            Some(VerifyCmd::Accept) if can_vouch(&client).await => break true,
+            // (the question stays: it can be accepted after that)
+            Some(VerifyCmd::Accept) => events.send(Event::Notice { account: account.clone(), text: FIRST.into() }),
             Some(VerifyCmd::Cancel) => break false,
-            Some(VerifyCmd::Over) => return step(id.as_str(), E2eeStep::Idle).await,
+            Some(VerifyCmd::Over) => return step(&asked, E2eeStep::Idle).await,
             None => return,
             Some(_) => {}
         }
     };
     if yes {
-        step("", E2eeStep::Waiting(format!("Asking {with}…"))).await;
+        step(&asking, E2eeStep::Waiting(format!("Asking {with}…"))).await;
     }
     let (why, code) = if yes { ("Asking the other way round", CancelCode::from(BACK)) } else { ("Declined", CancelCode::User) };
     let sent = room.send(KeyVerificationCancelEventContent::new(why.into(), code, Reference::new(id.clone()))).await;
-    step(id.as_str(), E2eeStep::Idle).await;
+    step(&asked, E2eeStep::Idle).await;
     match sent {
         Ok(_) if yes => drop(news.send(News::AskBack(from))),
-        Err(e) if yes => step("", E2eeStep::Error(format!("Couldn't answer: {e}"))).await,
+        Err(e) if yes => step(&asking, E2eeStep::Error(format!("Couldn't answer: {e}"))).await,
         _ => {}
     }
 }
@@ -213,8 +251,10 @@ pub async fn flow(client: Client, events: Events, account: String, request: Veri
     let other = if with.is_empty() { "the other session" } else { with.as_str() };
     let their = if with.is_empty() { "The other session" } else { with.as_str() };
     let step = |s: E2eeStep| {
-        let (c, e, a, w, id) = (client.clone(), events.clone(), account.clone(), with.clone(), request.flow_id().to_string());
-        async move { send_of(&c, &e, &a, &id, &w, s).await }
+        let (c, e, a) = (client.clone(), events.clone(), account.clone());
+        let session = if request.is_self_verification() { session_of(&request) } else { String::new() };
+        let of = Of { check: request.flow_id().to_string(), with: with.clone(), who: request.other_user_id().to_string(), session };
+        async move { send_of(&c, &e, &a, of, s).await }
     };
     // (listened to before anything is sent: the answer may come at once)
     let mut changes = request.changes();
@@ -235,6 +275,9 @@ pub async fn flow(client: Client, events: Events, account: String, request: Veri
                         None => return,
                     },
                     c = cmds.recv() => match c {
+                        Some(VerifyCmd::Accept) if !with.is_empty() && !can_vouch(&client).await => {
+                            events.send(Event::Notice { account: account.clone(), text: FIRST.into() });
+                        }
                         Some(VerifyCmd::Accept) => break,
                         Some(VerifyCmd::Cancel) => { let _ = request.cancel().await; step(E2eeStep::Idle).await; return; }
                         None => { let _ = request.cancel().await; return; }
@@ -257,7 +300,8 @@ pub async fn flow(client: Client, events: Events, account: String, request: Veri
             VerificationRequestState::Done => { step(E2eeStep::Done("Verified".into())).await; return; }
             VerificationRequestState::Cancelled(c) if c.cancel_code().as_str() == BACK => {
                 // (their request comes: the user goes on waiting)
-                step_back(&client, &events, &account, &with).await;
+                let of = Of::asking(request.other_user_id(), &with);
+                send_of(&client, &events, &account, of, E2eeStep::Waiting(format!("Waiting for {with}…"))).await;
                 let _ = news.send(News::AsksBack(request.other_user_id().to_owned()));
                 step(E2eeStep::Idle).await;
                 return;
@@ -309,11 +353,6 @@ pub async fn flow(client: Client, events: Events, account: String, request: Veri
     }
 }
 
-/// Our request was dropped there: the account waits for theirs.
-async fn step_back(client: &Client, events: &Events, account: &str, with: &str) {
-    send_of(client, events, account, "", with, E2eeStep::Waiting(format!("Waiting for {with}…"))).await;
-}
-
 /// The emojis of one started verification, until its end. Both sides may have started one at the
 /// same time: the other's, when that is the one that counts.
 async fn compare<F: Future<Output = ()>>(
@@ -347,7 +386,7 @@ async fn compare<F: Future<Output = ()>>(
                 Some(SasState::Done { .. }) => {
                     // the cross-signing state follows a moment later
                     tokio::time::sleep(Duration::from_millis(600)).await;
-                    step(E2eeStep::Done(if request.is_self_verification() { "This session is verified".into() } else { format!("{other} is verified") })).await;
+                    step(E2eeStep::Done(if request.is_self_verification() { "The two sessions are verified with each other".into() } else { format!("{other} is verified") })).await;
                     return None;
                 }
                 Some(SasState::Cancelled(c)) => { step(E2eeStep::Error(format!("Cancelled: {}", c.reason()))).await; return None; }

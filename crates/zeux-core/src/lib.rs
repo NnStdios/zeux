@@ -952,6 +952,12 @@ pub enum Event {
         with: String,
         #[serde(default)]
         check: String,
+        /// The id of whoever `with` is (the account's own: another session of it).
+        #[serde(default)]
+        who: String,
+        /// What that other session calls itself.
+        #[serde(default)]
+        session: String,
     },
     /// Whether somebody is who they say (`E2eeAction::TrustOf`; again once they were verified).
     Trust { account: String, user: String, trust: Trust },

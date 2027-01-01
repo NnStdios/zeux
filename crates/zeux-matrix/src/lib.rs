@@ -1579,7 +1579,7 @@ impl Account {
         if st.verified && st.recovery {
             self.index_keys(true);
         }
-        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status, with: String::new(), check: String::new() });
+        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status, with: String::new(), check: String::new(), who: String::new(), session: String::new() });
         self.retry_all();
     }
 
@@ -1636,7 +1636,7 @@ impl Account {
     async fn ask_to_verify(&mut self, who: &UserId) {
         match e2ee::ask(&self.client, who).await {
             Ok(req) => self.start_flow(req),
-            Err(e) => e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, E2eeStep::Error(e)).await,
+            Err(e) => e2ee::send_of(&self.client, &self.ctx.events, &self.ctx.id, e2ee::Of::asking(who, ""), E2eeStep::Error(e)).await,
         }
     }
 
@@ -1683,27 +1683,25 @@ impl Account {
             }
             E2eeAction::VerifyWithDevice => {
                 let me = self.me.clone();
+                let asking = async |s| e2ee::send_of(&self.client, &self.ctx.events, &self.ctx.id, e2ee::Of::asking(&me, ""), s).await;
                 if self.verify.settle(&me).await {
-                    spawn_step(step(E2eeStep::Idle)).await;
-                    return;
+                    return asking(E2eeStep::Idle).await;
                 }
                 let identity = self.client.encryption().get_user_identity(&me).await.ok().flatten();
                 let Some(identity) = identity else {
-                    spawn_step(step(E2eeStep::Error("This account has no other verified session yet.".into()))).await;
-                    return;
+                    return asking(E2eeStep::Error("This account has no other verified session yet.".into())).await;
                 };
                 match identity.request_verification().await {
                     Ok(req) => self.start_flow(req),
-                    Err(e) => spawn_step(step(E2eeStep::Error(format!("Couldn't ask: {e}")))).await,
+                    Err(e) => asking(E2eeStep::Error(format!("Couldn't ask: {e}"))).await,
                 }
             }
             E2eeAction::VerifyUser(user) => {
                 let Ok(user) = OwnedUserId::try_from(user) else { return };
                 if self.verify.settle(&user).await {
-                    spawn_step(step(E2eeStep::Idle)).await;
+                    e2ee::send_of(&self.client, &self.ctx.events, &self.ctx.id, e2ee::Of::asking(&user, ""), E2eeStep::Idle).await;
                     return;
                 }
-                spawn_step(step(E2eeStep::Waiting(format!("Asking {user}…")))).await;
                 self.ask_to_verify(&user).await;
             }
             E2eeAction::TrustOf(user) => {

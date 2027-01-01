@@ -192,12 +192,37 @@ export struct Reactor {
     color: color,
 }
 
-// one of the verifications the account dialog isn't showing now
+// what another account's encryption asks, while the account dialog is at one
 export struct CheckRow {
     account: string,
-    check: string,
     who: string,
     what: string,
+}
+
+// one side of a verification: an account of this Zeux (`here`), or whoever it's with
+export struct CheckSide {
+    here: bool,
+    name: string,
+    handle: string,
+    // where it is: "This session", or what the other one calls itself
+    place: string,
+    initials: string,
+    color: color,
+    avatar: string,
+    // what it shows, and what these are called ([]: nothing yet, or not in this Zeux)
+    emojis: [string],
+    names: [string],
+}
+
+// a verification: who with whom, and how far it is
+export struct CheckCard {
+    check: string,
+    step: string,      // incoming | waiting | sas | done | error
+    first: bool,       // incoming, but that account's own session has to be verified before
+    text: string,
+    from: CheckSide,
+    to: CheckSide,
+    differ: bool,      // both sides are here, and their emoji aren't the same
 }
 
 // a login a password manager has for the server (`at`: its place there)
@@ -1777,7 +1802,7 @@ export global AppState {
     in-out property <bool> show-user-menu;
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
-        || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
+        || show-switcher || show-account || show-checks || show-prompt || show-new-chat || show-add-account || show-stream-picker
         || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit || show-keys;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
@@ -2440,15 +2465,11 @@ export global AppState {
     // idle | setup | verify | key | incoming | waiting | sas | done | error
     in-out property <string> e2ee-step: "idle";
     in-out property <string> e2ee-text;
-    // somebody else being verified, by name ("": your own sessions)
-    in-out property <string> e2ee-with;
-    // the other side is an account of this Zeux, and whether its emoji are the same
-    in-out property <string> e2ee-twin;
-    // the others under way
+    // the other accounts' steps
     in-out property <[CheckRow]> e2ee-others;
-    in-out property <[string]> e2ee-emojis;
-    // their names, in the same order
-    in-out property <[string]> e2ee-emoji-names;
+    // the verifications under way, in a dialog of their own
+    in-out property <[CheckCard]> checks;
+    in-out property <bool> show-checks;
     in-out property <bool> e2ee-verified;
     in-out property <bool> e2ee-recovery;
     in-out property <bool> e2ee-identity;

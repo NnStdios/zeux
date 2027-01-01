@@ -2,7 +2,7 @@
 // room keys), the certificate (Mumble), sign out. Driven by src/backend.rs.
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Account } from "state.slint";
+import { AppState, Account, CheckSide } from "state.slint";
 import { Glass, Avatar, IconButton, Chip, Button, Toggle, SearchField, Segmented, LineInput, SoftScroll, Dropdown } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
@@ -336,62 +336,17 @@ export component AccountDialog inherits Glass {
                 color: Theme.text;
             }
 
-            if step == "incoming": VerticalLayout {
-                spacing: 10px;
-                Line { text: AppState.e2ee-text + " You'll compare emoji on both screens."; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    Button { text: "Decline"; kind: "ghost"; clicked => { AppState.account-action("cancel", ""); } }
-                    Button { text: "Start"; clicked => { AppState.account-action("accept", ""); } }
-                }
-            }
+            if step == "waiting": Line { text: AppState.e2ee-text; }
 
-            if step == "waiting" || step == "confirmed": VerticalLayout {
-                spacing: 10px;
-                Line { text: AppState.e2ee-text; }
-                HorizontalLayout {
-                    alignment: end;
-                    Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.account-action("cancel", ""); } }
+            // (they have a dialog of their own)
+            if AppState.checks.length > 0: HorizontalLayout {
+                spacing: 8px;
+                Line {
+                    text: AppState.checks.length == 1 ? "A verification is under way." : AppState.checks.length + " verifications are under way.";
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
                 }
-            }
-
-            if step == "sas": VerticalLayout {
-                spacing: 12px;
-                Line { text: AppState.e2ee-twin != "" ? AppState.e2ee-twin : AppState.e2ee-with == "" ? "Do these emoji show on the other session, in the same order?" : "Do the same emoji show for " + AppState.e2ee-with + ", in the same order? Ask them another way than in this chat: in person, or in a call."; }
-                // seven in a row, or four and three where they don't fit
-                emojis := Rectangle {
-                    property <int> across: Theme.phone ? 4 : 7;
-                    property <length> cell: self.width / self.across;
-                    height: ceil(AppState.e2ee-emojis.length / self.across) * 66px;
-                    for e[i] in AppState.e2ee-emojis: VerticalLayout {
-                        x: mod(i, emojis.across) * emojis.cell;
-                        y: floor(i / emojis.across) * 66px;
-                        width: emojis.cell;
-                        height: 60px;
-                        spacing: 4px;
-                        Text {
-                            text: e;
-                            font-family: Theme.emoji-family;
-                            font-size: 30px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            height: 40px;
-                        }
-                        Text {
-                            text: AppState.e2ee-emoji-names[i];
-                            color: Theme.text-muted;
-                            font-size: Theme.fs-xs;
-                            horizontal-alignment: center;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    Button { text: "They don't match"; kind: "danger"; clicked => { AppState.account-action("mismatch", ""); } }
-                    Button { text: "They match"; clicked => { AppState.account-action("confirm", ""); } }
-                }
+                Button { text: "Show"; kind: "secondary"; height: 30px; clicked => { AppState.account-action("show-checks", ""); } }
             }
 
             if step == "done" || step == "error": VerticalLayout {
@@ -429,7 +384,7 @@ export component AccountDialog inherits Glass {
                             }
                             ota := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { AppState.account-action("show-check", o.account + "\u{1f}" + o.check); }
+                                clicked => { AppState.account-action("show-check", o.account); }
                             }
                         }
                     }
@@ -997,6 +952,178 @@ export component TextEditDialog inherits Glass {
                 text: "Save";
                 enabled: AppState.text-edit-changed;
                 clicked => { root.save(); }
+            }
+        }
+    }
+}
+
+// One side of a verification: who, and where.
+component CheckWho inherits HorizontalLayout {
+    in property <CheckSide> side;
+    spacing: 10px;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    Avatar {
+        y: (parent.height - self.height) / 2;
+        size: 38px;
+        initials: side.initials;
+        url: side.avatar;
+        tone: side.color;
+        ring: Theme.popup;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+        min-width: 0px;
+        horizontal-stretch: 1;
+        Text {
+            text: side.name;
+            color: Theme.text;
+            font-size: Theme.fs-md;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if side.handle != "" && side.handle != side.name: Text {
+            text: side.handle;
+            color: Theme.text-muted;
+            font-size: Theme.fs-xs;
+            overflow: elide;
+        }
+        Text {
+            text: side.place;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            overflow: elide;
+        }
+    }
+}
+
+// The emoji one side shows, under whose they are: seven in a row, or four and three where they
+// don't fit.
+component CheckEmojis inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> emojis;
+    in property <[string]> names;
+    spacing: 6px;
+    Label { text: root.label; overflow: elide; }
+    row := Rectangle {
+        property <int> across: Theme.phone ? 4 : 7;
+        property <length> cell: self.width / self.across;
+        height: ceil(root.emojis.length / self.across) * 62px;
+        for e[i] in root.emojis: VerticalLayout {
+            x: mod(i, row.across) * row.cell;
+            y: floor(i / row.across) * 62px;
+            width: row.cell;
+            height: 58px;
+            spacing: 2px;
+            Text {
+                text: e;
+                font-family: Theme.emoji-family;
+                font-size: 30px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                height: 40px;
+            }
+            Text {
+                text: root.names[i];
+                color: Theme.text-muted;
+                font-size: Theme.fs-xs;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The verifications under way, a card each: who with whom, how far it is, and what there is to do.
+export component ChecksDialog inherits Glass {
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "checks";
+    covers-app: true;
+    width: min(640px, Theme.win-w - 16px);
+    height: cl.preferred-height;
+    cl := VerticalLayout {
+        padding: Theme.phone ? 14px : 22px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: AppState.checks.length > 1 ? AppState.checks.length + " verifications" : "Verification";
+                    color: Theme.text;
+                    font-size: Theme.fs-xl;
+                    font-weight: 750;
+                }
+                Line {
+                    text: "Both sides show the same seven emoji when nobody is in between.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.account-action("close-checks", ""); }
+            }
+        }
+        Rectangle {
+            height: min(list.preferred-height, Theme.win-h - 130px);
+            scroll := SoftScroll {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    width: scroll.width;
+                    alignment: start;
+                    spacing: 12px;
+                    for c in AppState.checks: Rectangle {
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: c.step == "incoming" || c.step == "sas" ? Theme.accent.with-alpha(0.5) : Theme.glass-border;
+                        background: Theme.glass;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                CheckWho { side: c.from; width: (parent.width - 38px) / 2; }
+                                Image {
+                                    y: (parent.height - self.height) / 2;
+                                    width: 18px;
+                                    height: 18px;
+                                    source: c.step == "done" ? Icons.shield : Icons.arrow-left-right;
+                                    colorize: c.step == "done" ? Theme.success : c.step == "error" || c.differ ? Theme.danger : Theme.text-faint;
+                                }
+                                CheckWho { side: c.to; width: (parent.width - 38px) / 2; }
+                            }
+                            if c.from.emojis.length > 0 && c.step != "done" && c.step != "error": CheckEmojis {
+                                label: c.from.name + " sees";
+                                emojis: c.from.emojis;
+                                names: c.from.names;
+                            }
+                            if c.to.emojis.length > 0 && c.step != "done" && c.step != "error": CheckEmojis {
+                                label: c.to.name + " sees";
+                                emojis: c.to.emojis;
+                                names: c.to.names;
+                            }
+                            Line {
+                                text: c.text;
+                                color: c.step == "done" ? Theme.success : c.step == "error" || c.differ ? Theme.danger : Theme.text;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                if c.step == "incoming": Button { text: "Decline"; kind: "ghost"; clicked => { AppState.account-action("cancel", c.check); } }
+                                if c.step == "incoming" && c.first: Button { text: "Verify this session…"; clicked => { AppState.account-action("verify-first", c.check); } }
+                                if c.step == "incoming" && !c.first: Button { text: "Accept"; clicked => { AppState.account-action("accept", c.check); } }
+                                if c.step == "waiting": Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.account-action("cancel", c.check); } }
+                                if c.step == "sas": Button { text: "They don't match"; kind: "danger"; clicked => { AppState.account-action("mismatch", c.check); } }
+                                if c.step == "sas" && !c.differ: Button { text: "They match"; clicked => { AppState.account-action("confirm", c.check); } }
+                                if c.step == "done" || c.step == "error": Button { text: "OK"; kind: "secondary"; clicked => { AppState.account-action("cancel", c.check); } }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
