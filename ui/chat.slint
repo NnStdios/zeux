@@ -2873,6 +2873,7 @@ export component ChatPanel inherits Rectangle {
         if (!root.anchored) {
             root.from-bottom = list.content-height - list.visible-height + list.content-y;
         }
+        root.go-on();
         AppState.chat-from-bottom = (list.content-height - list.visible-height + list.content-y) / 1px;
         if (AppState.new-below > 0 && AppState.chat-from-bottom <= 24) {
             AppState.new-below = 0;
@@ -2910,6 +2911,23 @@ export component ChatPanel inherits Rectangle {
     // on its way: kept apart from what is left, which a curve that swings past its end and
     // back (elastic, back) crosses on the way and would stop it there
     property <bool> gliding: false;
+    // turned on past the top while older messages were still on their way: how far, and when last
+    property <length> owed: 0px;
+    property <float> owed-at: 0;
+    function owes() -> bool {
+        // (they took long, and nobody turns any more: the list stays where it is)
+        return root.owed > 0px && root.since(root.owed-at) < 700;
+    }
+    // there is room above again: on with it
+    function go-on() {
+        if (root.owes() && (AppState.history-start || -list.content-y - (root.gliding ? root.glide-left : 0px) > 50px)) {
+            let d = root.owed;
+            let at = root.owed-at;
+            root.owed = 0px;
+            root.glide(d);
+            root.owed-at = at;
+        }
+    }
     // Soft ends: how far the list is drawn past its top (+) or bottom (-) end, a rubber band
     // (AppState.band) that a scroll running into an end stretches and that springs back at
     // once. The ListView keeps its own place inside the ends (its layout puts it back), so
@@ -2956,14 +2974,19 @@ export component ChatPanel inherits Rectangle {
             : same ? root.glide-left : max(lowest - y, min(-y, root.glide-left));
         // up, before the chat's first message is in: no further than the top is now. Older
         // messages come in above it, and a glide aimed past it went on into them, to the top
-        // again, which asked for more: on up to the chat's first message. (Down, and up to
-        // the real top, it eases into the end wherever that turns out to be.)
-        let all = d > 0px && !AppState.history-start ? min(base + d, max(0px, -y)) : base + d;
+        // again, which asked for more: on up to the chat's first message. What is cut off is
+        // gone on with once they are in (`owed`), a view's height at most. (Down, and up to the
+        // real top, it eases into the end wherever that turns out to be.)
+        let up = d > 0px && !AppState.history-start;
+        let all = up ? min(base + d, max(0px, -y)) : base + d;
+        root.owed = up ? min(list.visible-height, (root.owes() ? root.owed : 0px) + base + d - all) : 0px;
+        root.owed-at = AppState.now-ms();
         if (abs(max(lowest - y, min(-y, all))) < 0.5px) {
             // at the end already: with soft ends the band takes it
             root.gliding = false;
             root.glide-left = 0px;
-            if (soft && all != 0px) {
+            // (older messages are on their way: no end yet)
+            if (soft && all != 0px && !up) {
                 // (as a few notches at most: End aims far past the bottom)
                 root.push(max(-4, min(4, all / 1px / 100)));
             }
@@ -3052,7 +3075,7 @@ export component ChatPanel inherits Rectangle {
             root.keep-place();
         }
     }
-    // Older messages: asked for a couple of screens before the view reaches the top, and put in
+    // Older messages: asked for a few screens before the view reaches the top, and put in
     // above without moving what's on screen: the list itself keeps the rows shown where they
     // are (src/backend.rs show_messages, `keep_rows_on_insert`), also at its very top.
     // `anchored`: a chat opened again where it was left, held at its distance from the bottom
@@ -3071,7 +3094,7 @@ export component ChatPanel inherits Rectangle {
         }
         // (a chat that was only opened, and fills the view and a half, has enough: more is asked
         // for once somebody scrolls up. On Discord nothing is fetched that nobody asked for)
-        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(600px, 2 * list.visible-height)
+        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(1800px, 4 * list.visible-height)
             && (!root.pinned || list.content-height < 1.5 * list.visible-height)) {
             AppState.load-older();
         }
@@ -3220,6 +3243,7 @@ export component ChatPanel inherits Rectangle {
     function to-present() {
         root.gliding = false;
         root.glide-left = 0px;
+        root.owed = 0px;
         root.reveal-dir = 0;
         root.anchored = false;
         AppState.restore-from-bottom = 0;
@@ -3244,13 +3268,20 @@ export component ChatPanel inherits Rectangle {
             root.reveal-dir = 0;
         }
     }
-    // A message that isn't on screen has no row yet: scroll toward it until it shows up.
+    // A message that isn't on screen has no row yet: scroll toward it until it shows up, as far
+    // as the time since the last step makes it (at most most of a view, or its row would never
+    // be in it).
+    property <bool> revealing: root.reveal-dir != 0;
+    property <float> reveal-at;
+    changed revealing => { root.reveal-at = AppState.now-ms(); }
     Timer {
-        interval: 16ms;
-        running: root.reveal-dir != 0;
+        interval: 8ms;
+        running: root.revealing;
         triggered => {
             let lowest = min(0px, list.visible-height - list.content-height);
-            let y = list.content-y - root.reveal-dir * 90px;
+            let gone = clamp(root.since(root.reveal-at), 1, 200);
+            root.reveal-at = AppState.now-ms();
+            let y = list.content-y - root.reveal-dir * min(gone * 5.6px, 0.8 * list.visible-height);
             list.content-y = max(lowest, min(0px, y));
             if (list.content-y == lowest || list.content-y == 0px) {
                 if (root.reveal-turned) {
@@ -3773,7 +3804,7 @@ export component ChatPanel inherits Rectangle {
                 property <duration> chat-at;
                 property <bool> chat-comes;
                 property <float> chat-in: self.chat-comes ? clamp((animation-tick() - self.chat-at) / max(1ms, Theme.anim), 0, 1) : 1;
-                changed chat => { self.chat-comes-in(); }
+                changed chat => { root.owed = 0px; self.chat-comes-in(); }
                 // one that wasn't loaded comes in when its messages are here
                 property <bool> waits: AppState.loading;
                 changed waits => {
@@ -3889,11 +3920,12 @@ export component ChatPanel inherits Rectangle {
                 property <length> off-y;
                 property <length> at-x;
                 property <length> at-y;
+                property <float> last;
                 function move() {
                     AppState.handle-drag(handles.at-x - handles.off-x, handles.at-y - handles.off-y);
                     AppState.place-handles();
                 }
-                init => { AppState.place-handles(); }
+                init => { self.last = AppState.now-ms(); AppState.place-handles(); }
                 Timer {
                     interval: 16ms;
                     running: true;
@@ -3903,9 +3935,11 @@ export component ChatPanel inherits Rectangle {
                         let push = !AppState.sel-grabbed ? 0
                             : y < 48px ? clamp((48px - y) / 48px, 0, 1)
                             : y > handles.height - 48px ? -clamp((y - handles.height + 48px) / 48px, 0, 1) : 0;
+                        let gone = clamp(root.since(handles.last), 1, 200);
+                        handles.last = AppState.now-ms();
                         if (push != 0) {
                             let from = list.content-y;
-                            list.content-y = clamp(from + push * 10px, min(0px, list.visible-height - list.content-height), 0px);
+                            list.content-y = clamp(from + push * gone * 0.62px, min(0px, list.visible-height - list.content-height), 0px);
                             if (list.content-y != from) {
                                 root.by-hand();
                                 handles.move();

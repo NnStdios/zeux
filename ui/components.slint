@@ -2405,7 +2405,7 @@ export component Glide {
     property <float> band-v: 0;
     property <float> band-t0: 0;
     property <bool> banding: false;
-    function since(t: float) -> float {
+    public function since(t: float) -> float {
         let gone = AppState.now-ms() - t;
         // (the clock wraps at 1000 s)
         return gone < 0 ? gone + 1000000 : gone;
@@ -2565,12 +2565,18 @@ export component SoftScroll inherits Rectangle {
     property <float> push: !root.dragging ? 0
         : root.drag-at < 40px ? -clamp((40px - root.drag-at) / 40px, 0, 1)
         : root.drag-at > root.height - 40px ? clamp((root.drag-at - root.height + 40px) / 40px, 0, 1) : 0;
+    property <bool> pushing: root.push != 0;
+    property <float> pushed;
+    changed pushing => { root.pushed = AppState.now-ms(); }
     Timer {
-        interval: 16ms;
-        running: root.push != 0;
+        interval: 8ms;
+        running: root.pushing;
         triggered => {
             let from = root.content-y;
-            root.content-y = max(root.lowest, min(0px, from - root.push * 12px));
+            // (as far as the time since the last step makes it, on a busy computer too)
+            let gone = clamp(g.since(root.pushed), 1, 200);
+            root.pushed = AppState.now-ms();
+            root.content-y = max(root.lowest, min(0px, from - root.push * gone * 0.75px));
             if (root.content-y != from) {
                 root.scrolled(from - root.content-y);
             }
