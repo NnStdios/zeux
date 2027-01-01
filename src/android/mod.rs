@@ -265,6 +265,15 @@ pub fn bars(show: bool) {
     });
 }
 
+/// Where the camera is in the screen (ZeuxActivity `hole`), for what is drawn there without the bars.
+pub fn hole(ui: &AppWindow) -> crate::Hole {
+    let said = call(jni_str!("hole"), jni_sig!(() -> JString), &[], |env, v| env.cast_local::<JString>(v.l()?)?.try_to_string(env)).unwrap_or_default();
+    let scale = ui.window().scale_factor().max(0.1);
+    let mut px = said.split(' ').map(|n| n.parse::<f32>().unwrap_or(0.0) / scale);
+    let mut next = || px.next().unwrap_or(0.0);
+    crate::Hole { left: next(), right: next(), bottom: next(), side_left: next(), side_right: next() }
+}
+
 /// To the home screen, Zeux staying as it is.
 pub fn home() {
     tell(jni_str!("home"), jni_sig!(() -> void), &[]);

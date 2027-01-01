@@ -21,6 +21,7 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.graphics.fonts.Font;
@@ -37,6 +38,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.util.Log;
 import android.util.Size;
+import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsets;
@@ -502,6 +504,20 @@ public class ZeuxActivity extends NativeActivity {
                 c.hide(WindowInsets.Type.systemBars());
             }
         });
+    }
+
+    /**
+     * Where the camera is in the screen, in pixels: the left, right and bottom of the one at its
+     * top, and how far those at its left and right side come in. All 0: nowhere.
+     */
+    public String hole() {
+        WindowInsets all = getWindow().getDecorView().getRootWindowInsets();
+        DisplayCutout c = all == null ? null : all.getDisplayCutout();
+        if (c == null) {
+            return "0 0 0 0 0";
+        }
+        Rect top = c.getBoundingRectTop();
+        return top.left + " " + top.right + " " + top.bottom + " " + c.getSafeInsetLeft() + " " + c.getSafeInsetRight();
     }
 
     public void home() {

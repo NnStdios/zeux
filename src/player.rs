@@ -542,9 +542,21 @@ fn post(shared: &Arc<Shared>) {
 
 /// The window over the whole screen, or as it was; on a phone that's without the system's bars.
 pub fn fill_screen(ui: &AppWindow, on: bool) {
-    #[cfg(target_os = "android")]
-    crate::android::bars(!on);
+    bars(ui, on);
     ui.window().set_fullscreen(on);
+}
+
+/// A phone's system bars away or back, and where its camera is without them.
+pub fn bars(ui: &AppWindow, away: bool) {
+    #[cfg(target_os = "android")]
+    {
+        crate::android::bars(!away);
+        if away {
+            ui.global::<AppState>().set_hole(crate::android::hole(ui));
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (ui, away);
 }
 
 /// Draws frames as mpv makes them, at the size they're shown at.
@@ -1615,6 +1627,23 @@ fn controls(ui: &AppWindow) {
 
 fn act(ui: &AppWindow, what: &str, v: f32) {
     let st = ui.global::<AppState>();
+    // on a phone the big player is the whole screen, and the chat the only way back from it
+    if matches!(what, "expand" | "fullscreen" | "mode" | "inline" | "escape") && st.get_android() && ui.global::<crate::Theme>().get_phone() {
+        set_back(None);
+        if st.get_player_fullscreen() {
+            // (a keyboard's f)
+            with_player(|a, h, _| _ = h.cmd(a, &["cycle", "fullscreen"]));
+        }
+        if st.get_player_inline() {
+            st.set_player_inline(false);
+        } else if st.get_player_can_inline() {
+            st.set_player_keys(false);
+            st.set_player_inline(true);
+        } else if what == "escape" {
+            close(ui);
+        }
+        return;
+    }
     match what {
         "controls" => {
             controls(ui);

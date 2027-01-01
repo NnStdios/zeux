@@ -121,6 +121,9 @@ export component AppWindow inherits Window {
     }
     // the player over the app (not in the chat, where it plays in a message's place)
     property <bool> player-over: AppState.show-player && (!AppState.player-inline || AppState.player-fullscreen);
+    // (on a phone that is the whole screen, its bars away)
+    property <bool> whole-screen: root.player-over && Theme.phone && AppState.android;
+    changed whole-screen => { AppState.whole-screen(self.whole-screen); }
     property <bool> settings-open: AppState.show-settings;
     changed settings-open => { AppState.settings-settled = -1; }
     // an overlay that owns the keyboard is open

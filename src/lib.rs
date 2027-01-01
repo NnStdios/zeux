@@ -3931,6 +3931,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_cloud_save(|mi, item| with_app(|app, ui| backend::cloud_save(app, ui, mi.max(0) as usize, item)));
     s.on_icon_shape(|key, _rev, frac, power| backend::icon_shape(&key, frac, power));
     s.on_player_cmd(|w, v| player::command(&ui(), &w, v));
+    s.on_whole_screen(|on| player::bars(&ui(), on));
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
     s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));
     s.on_player_resized(|w, h| player::set_area(w, h));

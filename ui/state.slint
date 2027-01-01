@@ -199,6 +199,16 @@ export struct CheckRow {
     what: string,
 }
 
+// where the camera is in a phone's screen, upright at its top (`bottom` 0: there is none), or at
+// the side with the phone turned
+export struct Hole {
+    left: length,
+    right: length,
+    bottom: length,
+    side-left: length,
+    side-right: length,
+}
+
 // one of the phone's pictures or videos (Android's gallery)
 export struct GalleryItem {
     id: string,
@@ -2287,6 +2297,10 @@ export global AppState {
     // the file plays over and over (mpv's loop-file)
     in-out property <bool> player-loop;
     in-out property <bool> player-fullscreen;
+    // a phone without its system bars (the big player is the whole screen there), and where its
+    // camera is then
+    callback whole-screen(bool);
+    in-out property <Hole> hole;
     // 0: a box over the app, 1: fills the window (fullscreen is on top of either)
     in-out property <int> player-mode;
     in-out property <bool> player-loading;
