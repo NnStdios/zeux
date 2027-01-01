@@ -2526,8 +2526,6 @@ export component MembersPanel inherits Glass {
         }
     }
     scope := FocusScope {
-        // (Ctrl+W typed)
-        property <bool> w-pending;
         // a left press in it selects it (AppState.island-press)
         property <int> lp: AppState.left-release;
         changed lp => { AppState.island-press("members", self.absolute-position, self.width, self.height); }
@@ -2535,19 +2533,6 @@ export component MembersPanel inherits Glass {
             // a dialog or menu over the app: Esc is for it (the window's keys close it)
             if (e.text == Key.Escape && AppState.overlay) {
                 return reject;
-            }
-            if (self.w-pending) {
-                self.w-pending = false;
-                if (e.text == "o") {
-                    AppState.pane-only();
-                } else {
-                    AppState.pane-move(e.text == "j" ? "j" : e.text == "k" ? "k" : "h");
-                }
-                return accept;
-            }
-            if (e.modifiers.control && e.text == "w") {
-                self.w-pending = true;
-                return accept;
             }
             if (e.modifiers.control || e.modifiers.alt) {
                 return reject;
@@ -3128,6 +3113,8 @@ export component ChatPanel inherits Rectangle {
             root.want-older();
         }
     }
+    // Ctrl+W deleted a word of it last
+    property <bool> words-go;
     // nothing in the message box, nor a word a phone's keyboard is still composing
     property <bool> unwritten: AppState.draft == "" && input.preedit-text == "";
     property <int> focus-tick: AppState.focus-composer;
@@ -3204,9 +3191,8 @@ export component ChatPanel inherits Rectangle {
             root.centering = true;
         }
     }
-    // `g` typed in the timeline (for gg), Ctrl+W typed
+    // `g` typed in the timeline (for gg)
     property <bool> tl-g;
-    property <bool> tl-w;
 
     function scroll-to-msg(y: length, h: length) {
         let top = -list.content-y;
@@ -3702,15 +3688,6 @@ export component ChatPanel inherits Rectangle {
                         }
                         return accept;
                     }
-                    if (root.tl-w) {
-                        root.tl-w = false;
-                        if (e.text == "o") {
-                            AppState.pane-only();
-                            return accept;
-                        }
-                        AppState.pane-move(e.text == "h" || e.text == Key.LeftArrow ? "h" : e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" || e.text == Key.DownArrow ? "j" : e.text == "k" || e.text == Key.UpArrow ? "k" : "next");
-                        return accept;
-                    }
                     // the picked message's own keys (src/menus.rs MESSAGE_KEYS), the same the
                     // menu shows beside its actions
                     if (AppState.cursor-msg >= 0 && AppState.cursor-msg < AppState.messages.length && !e.modifiers.alt
@@ -3725,9 +3702,7 @@ export component ChatPanel inherits Rectangle {
                         return accept;
                     }
                     if (e.modifiers.control) {
-                        if (e.text == "w") {
-                            root.tl-w = true;
-                        } else if (e.text == Key.End) {
+                        if (e.text == Key.End) {
                             root.select-msg(AppState.messages.length - 1);
                             root.to-present();
                         } else if (e.text == "v" || e.text == "q") {
@@ -4755,16 +4730,22 @@ export component ChatPanel inherits Rectangle {
                                             }
                                             return accept;
                                         }
-                                        if (e.modifiers.control && e.text == "w" && self.text == "") {
-                                            root.tl-w = true;
-                                            timeline.focus();
-                                            return accept;
-                                        }
                                         if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && (e.text == "f" || e.text == "F")) {
                                             root.open-search();
                                             return accept;
                                         }
                                         return reject;
+                                    }
+                                    // Ctrl+W deletes a word while typing, as in vim; with nothing
+                                    // typed it is the window's (app.slint), but not the one too many
+                                    // after the last word went
+                                    if (e.modifiers.control && e.text == "w" && AppState.vim-mode == "insert") {
+                                        if (self.text == "" && !root.words-go) {
+                                            return reject;
+                                        }
+                                        root.words-go = true;
+                                    } else if (e.text != Key.Control && e.text != Key.ControlR) {
+                                        root.words-go = false;
                                     }
                                     let r = AppState.vim-key(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
                                     AppState.vim-mode = r.mode;

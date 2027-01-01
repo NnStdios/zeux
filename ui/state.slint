@@ -1631,7 +1631,13 @@ export global AppState {
     // goes along to another one. The rail and the title bar have none to fill it with: going
     // there ends it.
     in-out property <bool> island-full;
-    public function pane-only() { self.island-full = !self.island-full; }
+    public function pane-only() {
+        // (the rail and the title bar have nothing to fill it with: what they are beside does)
+        if (!self.island-full && (self.pane == "rail" || self.pane == "top")) {
+            self.focus-pane(self.page-pane);
+        }
+        self.island-full = !self.island-full;
+    }
     // the rail as a keyboard pane: Home, the protocol filters, then the servers
     in-out property <int> rail-cursor: -1;
     // true for a moment after the keyboard goes to another pane, or another chat opens: what

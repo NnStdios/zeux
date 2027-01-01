@@ -2397,6 +2397,34 @@ export component RingCard inherits Glass {
     }
 }
 
+struct KeyLine {
+    keys: [string],
+    what: string,
+}
+
+// What may follow a key that waits for another one (Ctrl+W), at the bottom like a toast.
+export component KeyHint inherits Rectangle {
+    in property <[KeyLine]> lines;
+    width: min(row.preferred-width, Theme.win-w - 24px);
+    height: 36px;
+    border-radius: 18px;
+    background: Theme.popup.with-alpha(0.97);
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000066;
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        for l in root.lines: HorizontalLayout {
+            spacing: 6px;
+            for k in l.keys: Text { text: k; color: Theme.accent; font-size: Theme.fs-sm; font-weight: 650; vertical-alignment: center; }
+            Text { text: l.what; color: Theme.text-muted; font-size: Theme.fs-sm; vertical-alignment: center; }
+        }
+    }
+}
+
 export component Toast inherits Rectangle {
     property <int> tick: AppState.toast-tick;
     property <bool> shown;
@@ -3667,11 +3695,6 @@ export component InlinePlayer inherits Rectangle {
     }
 }
 
-struct KeyLine {
-    keys: [string],
-    what: string,
-}
-
 struct KeyGroup {
     title: string,
     lines: [KeyLine],
@@ -3701,7 +3724,8 @@ export component KeysDialog inherits Glass {
             { keys: ["Ctrl Shift M"], what: "Mute" },
             { keys: ["Ctrl Shift D"], what: "Deafen" },
             { keys: ["Ctrl Shift P"], what: "The next profile" },
-            { keys: AppState.vim-enabled ? ["F11", "Ctrl W o"] : ["F11"], what: "The island you're in fills the window, and back" },
+            { keys: ["Ctrl W"], what: "Then H J K L to move, W for the next part" },
+            { keys: ["F11", "Ctrl W O"], what: "The island you're in fills the window, and back" },
             { keys: ["F1", "Ctrl ?"], what: "This list" },
             { keys: ["Esc"], what: "Close what is open" }
         ] },
