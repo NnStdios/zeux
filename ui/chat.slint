@@ -4783,6 +4783,10 @@ export component ChatPanel inherits Rectangle {
                                     } else if (e.text != Key.Control && e.text != Key.ControlR) {
                                         root.words-go = false;
                                     }
+                                    // (Ctrl+W held down is one Ctrl+W, not the second that goes on)
+                                    if (e.repeat && e.modifiers.control && e.text == "w" && AppState.vim-mode == "normal") {
+                                        return accept;
+                                    }
                                     let r = AppState.vim-key(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
                                     AppState.vim-mode = r.mode;
                                     AppState.vim-pending = r.pending;

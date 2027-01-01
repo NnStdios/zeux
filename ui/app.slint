@@ -328,27 +328,18 @@ export component AppWindow inherits Window {
         // Ctrl+W typed: the next key says where to, as in vim (`key-pressed` below; the message
         // box in vim's normal mode has it in its own keys, src/vim.rs)
         property <bool> w-typed;
-        // (a word of what may follow, for whoever waits)
-        property <bool> w-hint;
-        w-timer := Timer {
-            interval: 500ms;
-            running: false;
-            triggered => {
-                self.stop();
-                keys.w-hint = keys.w-typed;
-            }
-        }
+        // what may follow is shown from the first press on
+        property <bool> w-hint: self.w-typed || (AppState.pane == "composer" && AppState.vim-pending == "<C-w>");
         // (a click: it's forgotten)
         property <int> w-click: AppState.left-release;
-        changed w-click => { self.w-done(); }
-        function w-done() {
-            self.w-typed = false;
-            self.w-hint = false;
-            w-timer.stop();
-        }
+        changed w-click => { self.w-typed = false; }
         capture-key-pressed(e) => {
             if (self.w-typed && e.text != Key.Control && e.text != Key.ControlR && e.text != Key.Shift && e.text != Key.ShiftR) {
-                self.w-done();
+                // (still held down: not a second one, which goes to the next part)
+                if (e.repeat) {
+                    return accept;
+                }
+                self.w-typed = false;
                 let to = e.text == "h" || e.text == Key.LeftArrow ? "h" : e.text == "j" || e.text == Key.DownArrow ? "j"
                     : e.text == "k" || e.text == Key.UpArrow ? "k" : e.text == "l" || e.text == Key.RightArrow ? "l"
                     : e.text == "w" || e.text == "p" ? "next" : "";
@@ -472,8 +463,10 @@ export component AppWindow inherits Window {
             }
             // (here, after the text fields, where it deletes a word)
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && e.text == "w" && !root.modal) {
-                self.w-typed = true;
-                w-timer.start();
+                // (held down after it did something: not the next one either)
+                if (!e.repeat) {
+                    self.w-typed = true;
+                }
                 return accept;
             }
             if (e.modifiers.control && e.text == ",") {
@@ -1190,9 +1183,10 @@ export component AppWindow inherits Window {
         }
         if keys.w-hint: KeyHint {
             x: (parent.width - self.width) / 2;
-            y: parent.height - self.height - 28px;
-            lines: [{ keys: ["Ctrl W"], what: "then" }, { keys: ["h", "j", "k", "l"], what: "move" }, { keys: ["w"], what: "next" },
-                { keys: ["o"], what: Theme.island-full ? "back to all of it" : "fill the window" }];
+            // (over the message box, not on it)
+            y: parent.height - self.height - 116px;
+            lines: [{ keys: ["Ctrl W"], what: "then" }, { keys: ["o"], what: Theme.island-full ? "back to all of it" : "fill the window" },
+                { keys: ["h", "j", "k", "l"], what: "move" }, { keys: ["w"], what: "next" }];
         }
         Toast {
             x: (parent.width - self.width) / 2;
