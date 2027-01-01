@@ -168,7 +168,7 @@ pub fn full(ui: &AppWindow, on: bool) {
     let s = st(ui);
     if s.get_stream_full() != on {
         s.set_stream_full(on);
-        ui.window().set_fullscreen(on);
+        crate::player::fill_screen(ui, on);
     }
 }
 

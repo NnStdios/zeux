@@ -35,6 +35,8 @@ import android.text.InputType;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.autofill.AutofillManager;
 import android.webkit.MimeTypeMap;
 import android.widget.EditText;
@@ -353,6 +355,21 @@ public class ZeuxActivity extends NativeActivity {
 
     public void buzz() {
         runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
+    }
+
+    public void bars(boolean show) {
+        runOnUiThread(() -> {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) {
+                return;
+            }
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (show) {
+                c.show(WindowInsets.Type.systemBars());
+            } else {
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        });
     }
 
     public void home() {

@@ -246,6 +246,15 @@ pub fn microphone() -> bool {
     ask(jni_str!("microphone")).unwrap_or(false)
 }
 
+/// The system's bars, over a video that fills the screen or not. (A swipe from the edge brings
+/// them for a moment.)
+pub fn bars(show: bool) {
+    let Some(activity) = ACTIVITY.get() else { return };
+    let _ = JavaVM::singleton().and_then(|vm| {
+        vm.attach_current_thread(|env| env.call_method(activity.as_ref(), jni_str!("bars"), jni_sig!((jboolean) -> void), &[JValue::Bool(show)]).map(|_| ()))
+    });
+}
+
 /// To the home screen, Zeux staying as it is.
 pub fn home() {
     tell(jni_str!("home"), jni_sig!(() -> void), &[]);

@@ -481,7 +481,7 @@ fn post(shared: &Arc<Shared>) {
         }
         if dirty & D_FS != 0 && status.fullscreen != st.get_player_fullscreen() {
             st.set_player_fullscreen(status.fullscreen);
-            ui.window().set_fullscreen(status.fullscreen);
+            fill_screen(&ui, status.fullscreen);
             // fullscreen straight from the chat: back into it
             if !status.fullscreen && back().is_some_and(|m| m == st.get_player_mode()) {
                 go_back(&ui);
@@ -538,6 +538,13 @@ fn post(shared: &Arc<Shared>) {
             close(&ui);
         }
     });
+}
+
+/// The window over the whole screen, or as it was; on a phone that's without the system's bars.
+pub fn fill_screen(ui: &AppWindow, on: bool) {
+    #[cfg(target_os = "android")]
+    crate::android::bars(!on);
+    ui.window().set_fullscreen(on);
 }
 
 /// Draws frames as mpv makes them, at the size they're shown at.
@@ -1540,7 +1547,7 @@ pub fn close(ui: &AppWindow) {
     st.set_player_has_frame(false);
     if st.get_player_fullscreen() {
         st.set_player_fullscreen(false);
-        ui.window().set_fullscreen(false);
+        fill_screen(ui, false);
     }
     // the volume is kept for the next file
     st.invoke_caret_changed();
