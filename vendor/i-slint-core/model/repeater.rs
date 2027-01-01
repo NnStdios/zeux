@@ -336,6 +336,11 @@ fn update_visible_instances(
         content_y_value = content_y_value.min(0 as Coord);
     }
 
+    // Zeux: what its place may be off by where nobody scrolled. It's read back, and counted again
+    // from the rows' average height, a rounding step from what was set; taken for a scroll, that
+    // was laid out and set again, for the same step again, without end.
+    let hair = |of: Coord| (of.abs() as f32 * 2. * f32::EPSILON).max(0.01) as Coord;
+    let still = hair(content_y_value);
     let scroll::SmoothScrollLayout { jump, extra_above, layout_end } = scroll::smooth_scroll_layout(
         scroll_to_row.as_ref(),
         state,
@@ -431,7 +436,7 @@ fn update_visible_instances(
         ops.splice(0, ops.len(), 0);
         state.offset = ((-content_y_value / element_height).floor() as usize).min(row_count - 1);
         (state.offset, content_y_value + element_height * state.offset as Coord)
-    } else if content_y_value < state.previous_content_y {
+    } else if content_y_value < state.previous_content_y - still {
         // Scrolled down: find the new offset by walking existing instances.
         let mut it_y = first_item_y + content_y_value;
         let mut new_off = state.offset;
@@ -445,7 +450,7 @@ fn update_visible_instances(
             new_off += 1;
         }
         (new_off, it_y)
-    } else if content_y_value == state.previous_content_y {
+    } else if (content_y_value - state.previous_content_y).abs() <= still {
         // Recomputing the position from `anchor_y` rounds, which can move a row edge across the
         // viewport edge, so that each pass would add or remove that row.
         (state.offset, state.previous_offset_y)
@@ -566,7 +571,12 @@ fn update_visible_instances(
         }
 
         // Recompute coordinates for the scrollbar.
-        state.cached_item_height = (y - new_offset_y) / ops.len() as Coord;
+        // (Zeux: the same average but for a rounding step stays, so the height does)
+        let average = (y - new_offset_y) / ops.len() as Coord;
+        let off = (average - state.cached_item_height).abs() * row_count as Coord;
+        if off > hair(average * row_count as Coord) {
+            state.cached_item_height = average;
+        }
         state.anchor_y = state.cached_item_height * state.offset as Coord;
         props.content_height_set(LogicalLength::new(state.cached_item_height * row_count as Coord));
         props.content_width_set(LogicalLength::new(content_width_value));
@@ -580,7 +590,7 @@ fn update_visible_instances(
         // We must not yet trigger a re-evaluation of that binding, as we have already updated the
         // content_width and content_height, but the content_y is not yet consistent.
         // So the physics animations limit value may be inconsistent.
-        if new_content_y + pulled != props.content_y_get_internal().get() {
+        if (new_content_y + pulled - props.content_y_get_internal().get()).abs() > still {
             // If a physics animation is ongoing (e.g. due to a flick), we should not interrupt it.
             // The physics animation implements intercept_set, and is therefore not interrupted by
             // a call to set() - so it's okay to just use a normal set here.

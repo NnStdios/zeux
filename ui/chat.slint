@@ -2773,6 +2773,7 @@ export component ChatPanel inherits Rectangle {
             // measured (the anchor's timer lets go)
             root.pinned = false;
             root.anchored = true;
+            root.kept = 0;
             root.from-bottom = AppState.restore-from-bottom * 1px;
             anchor-timer.start();
             anchor-timer.restart();
@@ -3067,12 +3068,48 @@ export component ChatPanel inherits Rectangle {
         root.glide(d * AppState.scroll-speed * (notch ? AppState.wheel-lines : 2));
         return true;
     }
+    // The list's height is its rows' average times their number, and its place is counted from
+    // that: both a hair off. Following that hair (here, in `fit-list`'s gap) changes the average,
+    // which comes back as another hair, and so on without end: only what can be seen is a move.
+    function put(y: length) {
+        let to = min(0px, y);
+        if (abs(to - list.content-y) > 0.1px) {
+            // (a few a frame: where rows of very different heights come and go with the place,
+            // it can go back and forth between two guesses)
+            if (root.puts < 4) {
+                list.content-y = to;
+            }
+            root.puts += 1;
+            puts-timer.stop();
+            puts-timer.start();
+        }
+    }
+    property <int> puts;
+    puts-timer := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.stop();
+            let more = root.puts > 4;
+            root.puts = 0;
+            if (more) {
+                root.fit-list();
+                // (held at a message: its row does it)
+                root.hold-tick += 1;
+            }
+        }
+    }
+    // how often a chat opened again was put back by its distance from the bottom alone
+    property <int> kept;
     function fit-list() {
-        root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
+        let gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
+        if (abs(gap - root.list-gap) > 0.1px) {
+            root.list-gap = gap;
+        }
         root.fitted = list.content-height;
         // (older messages: more that come in after them don't pull the view along)
         if (root.pinned && !AppState.viewing-old) {
-            list.content-y = min(0px, list.visible-height - list.content-height);
+            root.put(list.visible-height - list.content-height);
         } else if (root.anchored) {
             root.keep-place();
         }
@@ -3107,10 +3144,13 @@ export component ChatPanel inherits Rectangle {
     function keep-place() {
         // (at a message: only its row knows where it is now. The list moves its rows and
         // content-y together as it measures them; a place noted before that is another one)
-        if (root.hold != "") {
+        // (and not time and again: each place has other rows, and so another guess of the height
+        // it's counted from)
+        if (root.hold != "" || root.kept >= 6) {
             return;
         }
-        list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height - list.content-height + root.from-bottom));
+        root.kept += 1;
+        root.put(max(list.visible-height - list.content-height, list.visible-height - list.content-height + root.from-bottom));
     }
     property <int> prepended: AppState.prepend-tick;
     changed prepended => {
@@ -3868,7 +3908,8 @@ export component ChatPanel inherits Rectangle {
                         property <int> look: root.hold-tick;
                         function settle() {
                             if (self.held && abs(self.past - root.hold-off) > 0.5px) {
-                                list.content-y = min(0px, max(list.visible-height - list.content-height, -self.y - root.hold-off));
+                                // (where the chat ends before its place, it stays at the end)
+                                root.put(max(list.visible-height - list.content-height, -self.y - root.hold-off));
                             }
                         }
                         changed past => { self.say-top(); self.settle(); }

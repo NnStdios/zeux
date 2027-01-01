@@ -160,7 +160,9 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # `touch_held`), one that moves sideways goes to Zeux (`Touched::Slide`), lists give at their
 # ends under one (`finger_bounces`), and Zeux can ask which list the pointer is over
 # (`list_under_pointer`). And in items/text.rs, the ends of a selection can be asked for and
-# moved (`cross_selection::ends`, `drag`). Same version as slint: raise both together.
+# moved (`cross_selection::ends`, `drag`). And in model/repeater.rs, a list takes no rounding step
+# for a scroll (`hair`); window.rs says which change handlers go round without end
+# (`name_handlers`). Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
 # Slint's Android backend with three changes, in vendor/i-slint-backend-android-activity/java: the
 # keyboard stays up from one text field to the next (`show_keyboard`, `hide_keyboard`), its place
