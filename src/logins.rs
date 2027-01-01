@@ -209,7 +209,7 @@ fn naming(ui: &AppWindow) -> impl Fn() + Send + 'static {
     move || {
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if ASKED.get() == me {
-                ui.global::<AppState>().set_login_fill_note("KeePassXC asks for a name, only this once: type zeux there.".into());
+                ui.global::<AppState>().set_login_fill_note("KeePassXC asks each new program for a name, browsers too, but only once: type zeux there.".into());
             }
         });
     }
