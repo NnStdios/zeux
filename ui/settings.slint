@@ -2978,7 +2978,7 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             if AppState.android: SettingRow {
                 title: "Stay connected";
-                desc: "Messages arrive while Zeux isn't on screen too. It uses more of the battery, and Android shows a quiet notification for as long as it's on. Off: Android stops Zeux some time after you leave it.";
+                desc: "Messages arrive while Zeux isn't on screen too. It uses more of the battery, and Android shows a quiet notification for as long as it's on; swiped away, Zeux stays connected all the same. Off: Android stops Zeux some time after you leave it.";
                 off-default: AppState.stay-connected;
                 reset => { AppState.stay-connected = false; AppState.stay-changed(); }
                 Toggle { checked <=> AppState.stay-connected; toggled => { AppState.stay-changed(); } }
