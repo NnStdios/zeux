@@ -2678,7 +2678,7 @@ impl TextInput {
 
     /// When pressing the mouse (or releasing the finger, on android) we should take the focus if we don't have it already.
     /// Setting the focus will show the virtual keyboard, otherwise we should make sure that the keyboard is shown if it was hidden by the user
-    fn ensure_focus_and_ime(
+    pub(crate) fn ensure_focus_and_ime(
         self: Pin<&Self>,
         window_adapter: &Rc<dyn WindowAdapter>,
         self_rc: &ItemRc,

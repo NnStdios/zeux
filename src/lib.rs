@@ -2585,6 +2585,10 @@ fn touched(ui: &AppWindow, t: i_slint_core::window::Touched, x: f32, y: f32) -> 
             s.set_bar_msg(-1);
             count_after(ui.as_weak(), |s| s.set_holds(s.get_holds().wrapping_add(1)));
         }
+        Touched::Field => {
+            #[cfg(target_os = "android")]
+            android::buzz();
+        }
         Touched::Drag => {
             s.set_held_drag(true);
             drag_pressed(ui);

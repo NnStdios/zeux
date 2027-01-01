@@ -687,6 +687,9 @@ pub enum Touched {
     Down,
     /// It rested in one place. The function says whether that is a hold (see `touch_seen`).
     Held,
+    /// It rested on a text field that is written in: the backend selects a word there, or offers
+    /// to paste.
+    Field,
     /// Held, it moved: from here on it is the mouse with its left button down.
     Drag,
     /// Held, it was lifted where it was: a right click comes.
@@ -1550,11 +1553,18 @@ impl WindowInner {
                 // A window busy for that long has the lift still waiting in its queue: what is
                 // in it comes first, a tap mustn't turn into a long press.
                 let window = self.window_adapter_weak.clone();
-                hold_in(hold, move || {
-                    hold_in(core::time::Duration::from_millis(30), move || {
-                        if let Some(w) = window.upgrade() {
-                            WindowInner::from_pub(w.window()).touch_held();
-                        }
+                // (a field takes the keyboard a little before the backend looks for one that has it)
+                let early = core::time::Duration::from_millis(60);
+                hold_in(hold.saturating_sub(early), move || {
+                    if let Some(w) = window.upgrade() {
+                        WindowInner::from_pub(w.window()).touch_rests_on_field();
+                    }
+                    hold_in(early, move || {
+                        hold_in(core::time::Duration::from_millis(30), move || {
+                            if let Some(w) = window.upgrade() {
+                                WindowInner::from_pub(w.window()).touch_held();
+                            }
+                        })
                     })
                 });
                 false
@@ -1760,6 +1770,28 @@ impl WindowInner {
         });
     }
 
+    /// The finger rests, and is soon held: a text field under it gets the keyboard now. The
+    /// backend's own long press is only for the one that has it.
+    fn touch_rests_on_field(&self) {
+        if !cfg!(target_os = "android")
+            || FINGER.get().is_none_or(|f| !f.alone || f.hold != Hold::No || f.moved)
+            || finger_grabbed()
+        {
+            return;
+        }
+        let state = self.mouse_input_state.take();
+        let under = state.top_item_including_delayed();
+        self.mouse_input_state.set(state);
+        if let Some(i) = under
+            && let Some(text) = i.downcast::<crate::items::TextInput>()
+            && text.as_pin_ref().enabled()
+            && !text.as_pin_ref().read_only()
+            && !text.as_pin_ref().has_focus()
+        {
+            text.as_pin_ref().ensure_focus_and_ime(&self.window_adapter(), &i);
+        }
+    }
+
     /// The finger rested where it is for long enough.
     fn touch_held(&self) {
         let Some(f) = FINGER.get().filter(|f| f.alone && f.hold == Hold::No && !f.moved) else { return };
@@ -1771,6 +1803,7 @@ impl WindowInner {
                 && LogicalRect::new(i.map_to_window(Default::default()), i.geometry().size).contains(f.from)
         });
         if writing {
+            tell_touch(Touched::Field, f.from);
             return;
         }
         // what the finger pressed is let go of without a click, and it hovers instead
