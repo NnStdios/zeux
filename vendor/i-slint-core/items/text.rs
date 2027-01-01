@@ -3071,7 +3071,16 @@ pub mod cross_selection {
         window_adapter: &Rc<dyn WindowAdapter>,
     ) {
         let p = origin_rc.map_to_window(origin_rc.geometry().origin + position.to_vector());
-        run_to(origin, origin_rc, origin.anchor_position_byte_offset(), p, window_adapter);
+        let mut anchor = origin.anchor_position_byte_offset();
+        // (upwards out of its first word: that word stays selected, as it does downwards)
+        if position.y < 0 as crate::Coord
+            && let Some(unit) = origin.mouse_selection.get().get()
+        {
+            let styled = origin.text();
+            let at = crate::styled_text::clamp_byte_offset(&styled, anchor);
+            anchor = super::selection_by_unit(&styled, at, at, unit).1 as i32;
+        }
+        run_to(origin, origin_rc, anchor, p, window_adapter);
     }
 
     /// An end of the selection a finger moves: the other one, which stays (`grab`).
@@ -3083,17 +3092,20 @@ pub mod cross_selection {
 
     /// The selection's two ends in the order of the text: the texts they are in and the offsets.
     fn ends_at(window: &WindowInner) -> Option<[(ItemRc, i32); 2]> {
-        let across = CROSS.with(|c| c.borrow().clone());
-        let (first, last) = match (across.first(), across.last()) {
-            (Some(a), Some(b)) => (a.upgrade()?, b.upgrade()?),
-            _ => {
-                let i = window.focus_item.borrow().upgrade()?;
-                (i.clone(), i)
-            }
-        };
-        let start = first.downcast::<StyledTextItem>()?.as_pin_ref().selection_range()?.start;
-        let end = last.downcast::<StyledTextItem>()?.as_pin_ref().selection_range()?.end;
-        Some([(first, start as i32), (last, end as i32)])
+        let mut texts = CROSS.with(|c| c.borrow().clone());
+        if texts.is_empty() {
+            texts.push(window.focus_item.borrow().clone());
+        }
+        // (of the outermost texts the selection may have nothing: a finger on the left half of a
+        // letter is before it)
+        let mut parts = texts.iter().filter_map(|w| {
+            let it = w.upgrade()?;
+            let r = it.downcast::<StyledTextItem>()?.as_pin_ref().selection_range()?;
+            Some((it, r))
+        });
+        let (first, a) = parts.next()?;
+        let (last, b) = parts.last().unwrap_or((first.clone(), a.clone()));
+        Some([(first, a.start as i32), (last, b.end as i32)])
     }
 
     /// Where the selection starts and ends in the window, each as the line's height there (no
