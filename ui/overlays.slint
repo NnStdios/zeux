@@ -2754,6 +2754,19 @@ component Replay inherits Rectangle {
     }
 }
 
+// Under a seek bar as wide as this: how far the video is downloaded.
+component Loaded inherits Rectangle {
+    property <float> part: AppState.player-dur > 0 ? min(1, AppState.player-cached / AppState.player-dur) : 0;
+    if root.part > 0: Rectangle {
+        x: 0px;
+        height: 6px;
+        border-radius: 3px;
+        // (to where the middle of the bar's knob would be)
+        width: root.part == 1 ? root.width : 9px + (root.width - 18px) * root.part;
+        background: #ffffff30;
+    }
+}
+
 // One of the big player's buttons, in a row of them.
 component PlayerButton inherits Rectangle {
     in property <image> icon;
@@ -3167,14 +3180,7 @@ export component PlayerView inherits Rectangle {
                     // how far it's downloaded, under the seek bar
                     Rectangle {
                         horizontal-stretch: 1;
-                        if AppState.player-dur > 0 && AppState.player-cached > 0: Rectangle {
-                            x: 9px;
-                            y: (parent.height - self.height) / 2;
-                            height: 6px;
-                            border-radius: 3px;
-                            width: (parent.width - 18px) * min(1, (AppState.player-pos + AppState.player-cached) / AppState.player-dur);
-                            background: #ffffff30;
-                        }
+                        Loaded { }
                         FSlider {
                             width: parent.width;
                             controlled: true;
@@ -3594,11 +3600,15 @@ export component InlinePlayer inherits Rectangle {
                 padding-right: 6px;
                 padding-bottom: 2px;
                 spacing: 0px;
-                FSlider {
-                    controlled: true;
-                    value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
-                    enabled: AppState.player-dur > 0;
-                    changed(v) => { AppState.player-cmd("seek", v); }
+                Rectangle {
+                    Loaded { }
+                    FSlider {
+                        width: parent.width;
+                        controlled: true;
+                        value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
+                        enabled: AppState.player-dur > 0;
+                        changed(v) => { AppState.player-cmd("seek", v); }
+                    }
                 }
                 HorizontalLayout {
                     spacing: 2px;

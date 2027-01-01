@@ -338,7 +338,9 @@ struct Status {
     buffering: bool,
     /// at the end, on the last frame (keep-open): play starts over
     ended: bool,
+    /// as far as it's downloaded (seconds from its start), and whether that is all of it
     cached: f64,
+    cached_all: bool,
     error: String,
     loaded: bool,
     closed: bool,
@@ -496,9 +498,12 @@ fn post(shared: &Arc<Shared>) {
             }
             st.set_player_ended(status.ended);
         }
-        if dirty & D_BUF != 0 {
+        if dirty & (D_BUF | D_DUR | D_LOADED) != 0 {
             st.set_player_buffering(status.buffering);
-            st.set_player_cached(status.cached as f32);
+            // (a file here: mpv reads only a moment ahead of it)
+            let here = || PLAYER.with(|p| p.borrow().as_ref().is_some_and(|p| std::path::Path::new(&p.src.what).is_file()));
+            let all = status.cached_all || here();
+            st.set_player_cached(if all && status.dur > 0.0 { status.dur } else { status.cached } as f32);
         }
         if dirty & D_ERR != 0 {
             // a download's part that went before mpv opened it: the whole file is there now
@@ -538,6 +543,11 @@ fn post(shared: &Arc<Shared>) {
             close(&ui);
         }
     });
+}
+
+/// mpv's `demuxer-cache-state` says the file is read to its end from where it plays.
+fn read_to_the_end(state: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(state).is_ok_and(|v| v["eof"] == true)
 }
 
 /// The window over the whole screen, or as it was; on a phone that's without the system's bars.
@@ -680,6 +690,8 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         ("fullscreen", FORMAT_FLAG),
         ("paused-for-cache", FORMAT_FLAG),
         ("demuxer-cache-time", FORMAT_DOUBLE),
+        // (it stops reading: at the end, or with enough read ahead)
+        ("demuxer-cache-idle", FORMAT_FLAG),
         ("eof-reached", FORMAT_FLAG),
         // as it's decoded, and as it comes to the renderer
         ("video-params/rotate", FORMAT_INT64),
@@ -787,8 +799,17 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                         s.buffering = flag();
                         s.dirty |= D_BUF;
                     }
-                    "demuxer-cache-time" => {
-                        s.cached = f64v();
+                    "demuxer-cache-time" | "demuxer-cache-idle" => {
+                        if name == "demuxer-cache-time" {
+                            s.cached = f64v();
+                        }
+                        drop(s);
+                        // (the last packet begins before the file's end, and the sound may end
+                        // before the picture: whether that's all of it only this says)
+                        let all = read_to_the_end(&h.get(a, "demuxer-cache-state"));
+                        let Ok(again) = shared.status.lock() else { return };
+                        s = again;
+                        s.cached_all = all;
                         s.dirty |= D_BUF;
                     }
                     "eof-reached" => {
@@ -1907,6 +1928,12 @@ pub fn open_with_system(path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_of_it_is_there() {
+        assert!(read_to_the_end(r#"{"cache-end":9.9,"eof":true,"seekable-ranges":[{"start":0,"end":9.9}]}"#));
+        assert!(!read_to_the_end(r#"{"cache-end":4.2,"eof":false}"#) && !read_to_the_end(""));
+    }
 
     #[test]
     fn pictures_on_their_side() {
