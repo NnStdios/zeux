@@ -4231,7 +4231,9 @@ fn built() -> Option<String> {
 fn open_settings(ui: &AppWindow, page: i32) {
     let s = st(ui);
     s.set_settings_page(page);
-    s.set_settings_in(true);
+    // (page 1 is the first one, for whoever asks for the settings as such: a phone starts at the
+    // list of pages then, every time)
+    s.set_settings_in(page != 1);
     // (a search from the last time is over)
     s.set_settings_query("".into());
     s.set_settings_find("".into());

@@ -134,7 +134,7 @@ component TopActions inherits HorizontalLayout {
             icon: Icons.settings;
             kb: root.kb && AppState.top-cursor == 3;
             y: (parent.height - self.height) / 2;
-            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); AppState.settings-in = false; }
+            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
         }
     }
     if AppState.system-titlebar: Rectangle { width: 6px; }
@@ -500,7 +500,7 @@ export component TitleBar inherits Rectangle {
             icon: Icons.settings;
             size: root.sq;
             border-radius: Theme.corner-eq(Theme.r-lg);
-            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); AppState.settings-in = false; }
+            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
         }
     }
     // the window's buttons: in their island's corners they keep to its rounding

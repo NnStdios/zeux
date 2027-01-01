@@ -1716,6 +1716,8 @@ fn app_command(app: &mut App, ui: &AppWindow, cmd: &str) -> String {
                 _ => 1,
             };
             open_settings(ui, page);
+            // (this page by its name, not the list)
+            st(ui).set_settings_in(!arg.is_empty());
             String::new()
         }
         "home" => {
