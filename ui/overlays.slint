@@ -568,7 +568,7 @@ export component AddAccountModal inherits Glass {
                 wrap: word-wrap;
             }
             // (its own way for browser add-ons; it wants a name typed the first time)
-            if AppState.login-fill-more && AppState.login-error != "": HorizontalLayout {
+            if AppState.login-fill-more && !AppState.login-fill-busy: HorizontalLayout {
                 alignment: start;
                 Button {
                     text: "Look through all entries…";

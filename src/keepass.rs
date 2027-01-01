@@ -106,13 +106,15 @@ fn write_known(all: &[Known]) -> std::io::Result<()> {
     std::fs::rename(new, f)
 }
 
+pub const NOTHING: &str = "KeePassXC has no entry for this server (it looks at an entry's URL).";
+
 /// What KeePassXC says when it won't, by its number (its `BrowserMessageBuilder`).
 fn refusal(code: &str, text: &str) -> String {
     match code {
         "1" => "The database in KeePassXC is locked: unlock it there, then try again.".into(),
         // (the user closed its window, or said no there)
         "6" => "Cancelled in KeePassXC.".into(),
-        "15" => "KeePassXC has no entry for this server (it looks at an entry's URL).".into(),
+        "15" => NOTHING.into(),
         _ if !text.is_empty() => format!("KeePassXC: {text}"),
         _ => "KeePassXC refused.".into(),
     }
@@ -264,14 +266,16 @@ fn login(v: &Value) -> Login {
     }
 }
 
-/// The entries for the first of these sites that has any. Waits for the user, so not on the UI
-/// thread. `naming`: KeePassXC is about to ask for a name for Zeux.
+/// The entries for the first of these sites that has any (none: no site has). Waits for the user,
+/// so not on the UI thread. `naming`: KeePassXC is about to ask for a name for Zeux.
 pub fn logins(sites: &[String], naming: &dyn Fn()) -> Result<Vec<Login>> {
     let mut talk = Talk::start(connect()?)?;
     let me = talk.introduce(naming)?;
-    let mut why = refusal("15", "");
+    let mut why = None;
     for site in sites {
-        match talk.ask("get-logins", json!({"url": site, "submitUrl": site, "keys": [{"id": me.id, "key": me.key}]})) {
+        let asked = std::time::Instant::now();
+        let said = talk.ask("get-logins", json!({"url": site, "submitUrl": site, "keys": [{"id": me.id, "key": me.key}]}));
+        match said {
             Ok(v) => {
                 let all: Vec<Login> = v["entries"].as_array().into_iter().flatten().map(login).collect();
                 if !all.is_empty() {
@@ -279,10 +283,18 @@ pub fn logins(sites: &[String], naming: &dyn Fn()) -> Result<Vec<Login>> {
                 }
             }
             Err((code, _)) if code == "15" => {}
-            Err((_, e)) => why = e,
+            Err((_, e)) => {
+                why = Some(e);
+                continue;
+            }
+        }
+        // (nothing: at once when it has none, later when the user denied what it has; a "no" for
+        // one of these sites is for all of them)
+        if asked.elapsed() > Duration::from_secs(1) {
+            return Err(refusal("6", ""));
         }
     }
-    Err(why)
+    why.map_or(Ok(vec![]), Err)
 }
 
 /// Puts a new entry for `site` into the open database. Not on the UI thread either.
@@ -335,9 +347,17 @@ pub fn near(url: &str, title: &str, server: &str) -> bool {
 /// The sites an entry for this server may have as its URL, the likeliest first. `also`: another
 /// name the server has (where its domain says it is).
 pub fn sites(protocol: &str, server: &str, also: Option<&str>) -> Vec<String> {
+    let whole = server.trim();
+    let whole = whole.split_once("://").map_or(whole, |x| x.1).split(['/', '?', '#']).next().unwrap_or("");
     let host = host(server);
     let mut v = vec![];
-    if !host.is_empty() {
+    if !host.is_empty() && protocol == "mumble" {
+        // (KeePassXC wants the same kind of address, and the port where the entry's has one)
+        for name in [host.to_string(), format!("mumble.{host}"), format!("voice.{host}")] {
+            let port = whole.strip_prefix(host).filter(|p| !p.is_empty()).unwrap_or(":64738");
+            v.extend([format!("https://{name}"), format!("mumble://{name}"), format!("https://{name}{port}"), format!("mumble://{name}{port}")]);
+        }
+    } else if !host.is_empty() {
         v.push(format!("https://{host}"));
         v.extend(also.map(|a| format!("https://{a}")));
         if protocol == "matrix" {
@@ -369,6 +389,8 @@ mod tests {
         assert_eq!(sites("irc", "irc.libera.chat:6697", None), ["https://irc.libera.chat"]);
         assert_eq!(sites("stoat", "https://stoat.chat/x", None), ["https://stoat.chat"]);
         assert!(sites("stoat", " ", None).is_empty());
+        assert_eq!(sites("mumble", "a.org:7000", None)[..5], ["https://a.org", "mumble://a.org", "https://a.org:7000", "mumble://a.org:7000", "https://mumble.a.org"]);
+        assert!(sites("mumble", "a.org", None).contains(&"mumble://a.org:64738".to_string()));
         assert_eq!((domain("voice.a.org").as_deref(), domain("a.org").as_deref(), domain("x.a.co.uk").as_deref()), (Some("a.org"), Some("a.org"), Some("a.co.uk")));
         assert_eq!((domain("192.168.1.2"), domain("localhost")), (None, None));
         assert!(near("https://git.studio.org", "", "voice.studio.org") && near("", "Studio Mumble", "voice.studio.org") && near("", "voice at 10.0.0.2", "10.0.0.2"));

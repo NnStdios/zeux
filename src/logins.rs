@@ -81,7 +81,8 @@ pub fn ask(ui: &AppWindow, protocol: &str, server: &str, user: &str, whole: bool
     {
         let asked = Asked { protocol: protocol.into(), servers: vec![server.clone()], whole, key_of: String::new() };
         find(ui, asked, move |ui, found| match found {
-            Ok(all) => {
+            Ok(Found { all, part }) => {
+                ui.global::<AppState>().set_login_fill_more(part);
                 if all.iter().any(|l| !l.at.is_empty()) {
                     ui.global::<AppState>().set_login_fill_note(format!("No entry is for {server} itself. One of these, maybe?").into());
                 }
@@ -108,6 +109,14 @@ struct Asked {
     key_of: String,
 }
 
+/// What KeePassXC has for a server.
+#[cfg(not(target_os = "android"))]
+struct Found {
+    all: Vec<Login>,
+    /// Only what it shares with every program was looked through.
+    part: bool,
+}
+
 /// KeePassXC is there for every program to ask (src/secrets.rs).
 #[cfg(not(target_os = "android"))]
 fn shared() -> bool {
@@ -117,39 +126,59 @@ fn shared() -> bool {
     false
 }
 
-/// KeePassXC's entries for a server, by the way in that asks the user the least.
+/// KeePassXC's entries for a server. It has two ways in: its browser integration, which looks
+/// through all of them, as for a browser's add-on, and wants a name for Zeux the first time; and
+/// what it shares with every program on Linux, often only a few, which asks for nothing. So the
+/// first is the one once Zeux has a name there; before, the second is enough if it has the server.
 #[cfg(not(target_os = "android"))]
-fn entries(asked: &Asked, naming: &dyn Fn()) -> crate::keepass::Result<Vec<Login>> {
+fn entries(asked: &Asked, naming: &dyn Fn()) -> crate::keepass::Result<Found> {
+    use crate::keepass;
     let mut sites = vec![];
     for server in &asked.servers {
         // ("example.org" may be served from "matrix.example.org", and kept under that name)
         let also = if asked.protocol == "matrix" { zeux_cloud::server::of_matrix(server) } else { None };
-        sites.extend(crate::keepass::sites(&asked.protocol, server, also.as_deref()));
+        sites.extend(keepass::sites(&asked.protocol, server, also.as_deref()));
     }
-    #[cfg(target_os = "linux")]
-    if !asked.whole && crate::secrets::there() {
-        let server = asked.servers.first().map_or("", String::as_str);
-        let found = crate::secrets::logins(&asked.protocol, server, &sites)?;
-        let why = match found {
-            Some(mut look) => {
-                if !asked.key_of.is_empty() {
-                    for l in look.logins.iter_mut().filter(|l| !l.at.is_empty() && holds_key(l) && same(key_user(l), &asked.key_of)) {
-                        l.password = crate::secrets::password(&l.at)?;
-                    }
-                }
-                if !look.logins.is_empty() {
-                    return Ok(look.logins);
-                }
-                nothing(server, look.shared)
-            }
-            None => nothing(server, 0),
-        };
-        // (what it shares may be only a part; the other way sees all of it)
-        if !crate::keepass::met() {
-            return Err(why);
+    // (entries for the server; for somebody's recovery key, only with that one among them)
+    let enough = |all: &[Login]| !all.is_empty() && (asked.key_of.is_empty() || recovery_key(all, &asked.key_of).is_some());
+    let whole = |all| Ok(Found { all, part: false });
+    let met = keepass::met();
+    if met || asked.whole || !shared() {
+        let all = keepass::logins(&sites, naming)?;
+        if enough(&all) {
+            return whole(all);
         }
     }
-    crate::keepass::logins(&sites, naming)
+    #[cfg(target_os = "linux")]
+    if shared() {
+        let server = asked.servers.first().map_or("", String::as_str);
+        let look = crate::secrets::logins(&asked.protocol, server, &sites)?;
+        let (mut all, count) = look.map_or((vec![], 0), |l| (l.logins, l.shared));
+        if !asked.key_of.is_empty() {
+            for l in all.iter_mut().filter(|l| !l.at.is_empty() && holds_key(l) && same(key_user(l), &asked.key_of)) {
+                l.password = crate::secrets::password(&l.at)?;
+            }
+        }
+        let known = met || asked.whole;
+        let part = !known && keepass::there();
+        // (those that are only near the server wait until all of them were looked through)
+        let exact = all.iter().all(|l| l.at.is_empty()) || !asked.key_of.is_empty();
+        if enough(&all) && (exact || !part) {
+            return Ok(Found { all, part });
+        }
+        if !part {
+            return Err(if known { keepass::NOTHING.into() } else { nothing(server, count) });
+        }
+        return match keepass::logins(&sites, naming) {
+            Ok(more) if enough(&more) => whole(more),
+            // (it wasn't given a name: what was there without one)
+            Err(_) if enough(&all) => Ok(Found { all, part }),
+            Ok(_) if enough(&all) => whole(all),
+            Ok(_) => Err(keepass::NOTHING.into()),
+            Err(why) => Err(why),
+        };
+    }
+    Err(keepass::NOTHING.into())
 }
 
 /// Why KeePassXC's way for every program gave nothing, and what to do there.
@@ -188,7 +217,7 @@ fn naming(ui: &AppWindow) -> impl Fn() + Send + 'static {
 
 /// Asks KeePassXC off the UI thread (it may be asking the user), then goes on there.
 #[cfg(not(target_os = "android"))]
-fn find(ui: &AppWindow, asked: Asked, then: impl FnOnce(&AppWindow, crate::keepass::Result<Vec<Login>>) + Send + 'static) {
+fn find(ui: &AppWindow, asked: Asked, then: impl FnOnce(&AppWindow, crate::keepass::Result<Found>) + Send + 'static) {
     forget(ui);
     ui.global::<AppState>().set_login_fill_busy(true);
     let (weak, me, naming) = (ui.as_weak(), ASKED.get(), naming(ui));
@@ -331,7 +360,7 @@ fn servers(user: &str, server: &str) -> Vec<String> {
 #[cfg(not(target_os = "android"))]
 pub fn find_key(ui: &AppWindow, user: String, server: &str, then: impl FnOnce(&AppWindow, String) + Send + 'static) {
     let asked = Asked { protocol: "matrix".into(), servers: servers(&user, server), whole: false, key_of: user.clone() };
-    find(ui, asked, move |ui, found| match found.map(|all| recovery_key(&all, &user)) {
+    find(ui, asked, move |ui, found| match found.map(|f| recovery_key(&f.all, &user)) {
         Ok(Some(key)) => then(ui, key),
         Ok(None) => crate::features::toast(ui, &format!("KeePassXC has no recovery key for {user}: an entry whose user name is \"{user} {RECOVERY}\"")),
         Err(why) => crate::features::toast(ui, &why),
