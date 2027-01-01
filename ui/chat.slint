@@ -2526,6 +2526,8 @@ export component MembersPanel inherits Glass {
         }
     }
     scope := FocusScope {
+        // (Ctrl+W typed)
+        property <bool> w-pending;
         // a left press in it selects it (AppState.island-press)
         property <int> lp: AppState.left-release;
         changed lp => { AppState.island-press("members", self.absolute-position, self.width, self.height); }
@@ -2534,8 +2536,17 @@ export component MembersPanel inherits Glass {
             if (e.text == Key.Escape && AppState.overlay) {
                 return reject;
             }
+            if (self.w-pending) {
+                self.w-pending = false;
+                if (e.text == "o") {
+                    AppState.pane-only();
+                } else {
+                    AppState.pane-move(e.text == "j" ? "j" : e.text == "k" ? "k" : "h");
+                }
+                return accept;
+            }
             if (e.modifiers.control && e.text == "w") {
-                AppState.pane-move("h");
+                self.w-pending = true;
                 return accept;
             }
             if (e.modifiers.control || e.modifiers.alt) {
@@ -3291,6 +3302,10 @@ export component ChatPanel inherits Rectangle {
             AppState.pane-move(a == "pane-next" ? "next" : a == "pane-h" ? "h" : a == "pane-j" ? "j" : a == "pane-k" ? "k" : "l");
             return;
         }
+        if (a == "pane-only") {
+            AppState.pane-only();
+            return;
+        }
         if (a == "blur") {
             AppState.pane-move("k");
             return;
@@ -3689,6 +3704,10 @@ export component ChatPanel inherits Rectangle {
                     }
                     if (root.tl-w) {
                         root.tl-w = false;
+                        if (e.text == "o") {
+                            AppState.pane-only();
+                            return accept;
+                        }
                         AppState.pane-move(e.text == "h" || e.text == Key.LeftArrow ? "h" : e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" || e.text == Key.DownArrow ? "j" : e.text == "k" || e.text == Key.UpArrow ? "k" : "next");
                         return accept;
                     }

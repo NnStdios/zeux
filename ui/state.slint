@@ -1617,10 +1617,11 @@ export global AppState {
     in-out property <string> pane: "composer";
     // bump to move the keyboard focus to `pane`
     in-out property <int> pane-tick;
-    // one island fills the window (F11, the chat's button): the one the keyboard is on, so it
+    // one island fills the window (F11, Ctrl+W o, the chat's button): the one the keyboard is on, so it
     // goes along to another one. The rail and the title bar have none to fill it with: going
     // there ends it.
     in-out property <bool> island-full;
+    public function pane-only() { self.island-full = !self.island-full; }
     // the rail as a keyboard pane: Home, the protocol filters, then the servers
     in-out property <int> rail-cursor: -1;
     // true for a moment after the keyboard goes to another pane, or another chat opens: what

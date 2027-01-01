@@ -483,7 +483,7 @@ pub enum Effect {
     /// Send this message (the box is empty afterwards).
     Send(String),
     /// "half-down" "half-up" "page-down" "page-up" "down" "up" (scroll the chat),
-    /// "pane-h" "pane-j" "pane-k" "pane-l" "pane-next" (move the focus), "blur".
+    /// "pane-h" "pane-j" "pane-k" "pane-l" "pane-next" (move the focus), "pane-only" (it fills the window), "blur".
     Ui(&'static str),
     /// A `:` command the editor doesn't know: the app's (`:e general`, `:theme Frost`, `:set novim`).
     Ex(String),
@@ -692,6 +692,7 @@ const EX_COMMANDS: &[&str] = &[
     "quit", "send", "sort", "substitute", "move", "copy", "help", "echo", "map", "noremap", "nnoremap", "inoremap",
     "vnoremap", "unmap", "startinsert", "edit", "buffer", "theme", "settings", "home", "join-voice", "leave",
     "mute", "deafen", "members", "reply", "search", "filter", "me",
+    "only",
 ];
 
 const HELP: &str = "Vim in Zeux: modes n/i/v/V, counts, registers, d c y g~ gu gU > < + motions / text objects, \
@@ -2293,6 +2294,7 @@ impl Vim {
                     Ch('k') | Up | Ctrl('k') => "pane-k",
                     Ch('l') | Right | Ctrl('l') => "pane-l",
                     Ch('w') | Ch('p') | Ctrl('w') => "pane-next",
+                    Ch('o') | Ctrl('o') => "pane-only",
                     _ => "",
                 };
                 if !a.is_empty() {
@@ -3452,6 +3454,8 @@ impl Vim {
             self.redo_once();
         } else if name == "wq" || is("write", 1) || is("xit", 1) || name == "send" {
             self.send();
+        } else if is("only", 2) {
+            self.ui("pane-only");
         } else if is("quit", 1) || name == "qa" || name == "qall" {
             if bang {
                 self.snapshot();
@@ -5045,6 +5049,17 @@ mod tests {
         assert!(!v.key("hi", "\u{1b}", 1, 1, false, false, false).handled); // Esc: close popups
         v.key("hi", "w", 1, 1, true, false, false);
         assert_eq!(v.key("hi", "k", 1, 1, false, false, false).effects, vec![Effect::Ui("pane-k")]);
+        // the chat alone: Ctrl+W o (Ctrl held on or not), :only
+        for ctrl in [false, true] {
+            v.key("hi", "w", 1, 1, true, false, false);
+            assert_eq!(v.key("hi", "o", 1, 1, ctrl, false, false).effects, vec![Effect::Ui("pane-only")]);
+        }
+        for line in [":on", ":only"] {
+            for k in line.chars() {
+                v.key("hi", &k.to_string(), 1, 1, false, false, false);
+            }
+            assert_eq!(v.key("hi", "\n", 1, 1, false, false, false).effects, vec![Effect::Ui("pane-only")]);
+        }
         assert_eq!(notation(&parse_keys("ci\"x<Esc><lt><C-r><leader>", &[Tok::Ch(',')])), "ci\"x<Esc><lt><C-r>,");
     }
 }

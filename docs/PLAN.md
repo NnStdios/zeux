@@ -149,6 +149,7 @@ In the **Home** workspace every item (DM, mention, favourite) has a small protoc
 | `Esc` | Close popup / mark channel as read |
 | `Shift+Enter` | New line in a message |
 | `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) | Move between panes (sidebar, chat, field, members) |
+| `F11` (or `Ctrl+W o`, `:only`) | The pane you're in fills the window, and back |
 | `/` | Search in the focused panel (text, chat, list) |
 | PTT | Global shortcut (system hook) |
 

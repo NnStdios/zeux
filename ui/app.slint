@@ -334,7 +334,7 @@ export component AppWindow inherits Window {
             }
             // F11: the island the keyboard is on fills the window, and back
             if (e.text == Key.F11 && !Theme.phone) {
-                AppState.island-full = !AppState.island-full;
+                AppState.pane-only();
                 return accept;
             }
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.show-settings
@@ -679,6 +679,10 @@ export component AppWindow inherits Window {
                         }
                         if (self.w-pending) {
                             self.w-pending = false;
+                            if (e.text == "o") {
+                                AppState.pane-only();
+                                return accept;
+                            }
                             AppState.pane-move(e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" ? "j" : e.text == "k" ? "k" : "next");
                             return accept;
                         }

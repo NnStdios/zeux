@@ -15,4 +15,4 @@
 
 ## Panes
 
-Like `Ctrl+W` in vim: `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) moves between the server rail, the sidebar, the chat, the message field and the member list. On the rail: `j k` select, `Enter` opens a server or turns on a filter, `l` goes back. In a panel: `j k gg G Enter`; `/` searches that panel (chat: message search with `n N`; members: filter; sidebar: the quick switcher). In the chat, `r` replies, `y` copies, `o` opens an image or a profile, `i` goes back to the field.
+Like `Ctrl+W` in vim: `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) moves between the server rail, the sidebar, the chat, the message field and the member list, and `Ctrl+W o` (or `:only`, or `F11`) lets the one you're in fill the window, and back. On the rail: `j k` select, `Enter` opens a server or turns on a filter, `l` goes back. In a panel: `j k gg G Enter`; `/` searches that panel (chat: message search with `n N`; members: filter; sidebar: the quick switcher). In the chat, `r` replies, `y` copies, `o` opens an image or a profile, `i` goes back to the field.
