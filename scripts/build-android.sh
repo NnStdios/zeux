@@ -115,6 +115,7 @@ else
   ks="$HOME/.android/zeux-debug.keystore"
   if [ ! -f "$ks" ]; then
     mkdir -p "$HOME/.android"
+    echo "note: this computer had no signing key yet and gets one now ($ks). Android refuses this APK over a Zeux signed with another key (\"App not installed\"): copy that key here, or uninstall first." >&2
     keytool -genkeypair -keystore "$ks" -storepass android -keypass android -alias zeux -keyalg RSA -keysize 3072 \
       -validity 10000 -dname "CN=Zeux debug" 2>/dev/null
   fi

@@ -32,7 +32,7 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
 
 ## Android
 
-`scripts/build-android.sh` makes an APK for Android 11 and later. It needs a JDK (17 or later) and the Android SDK with a platform, build-tools and an NDK; the top of the script says how to get them. `--fast` skips LTO, `--x86` makes one for an emulator on a computer. Without a key of yours (`ZEUX_KEYSTORE`) it signs with a debug key it makes once in `~/.android`; keep that one too, because Android updates an app only with the same key.
+`scripts/build-android.sh` makes an APK for Android 11 and later. It needs a JDK (17 or later) and the Android SDK with a platform, build-tools and an NDK; the top of the script says how to get them. `--fast` skips LTO, `--x86` makes one for an emulator on a computer. Without a key of yours (`ZEUX_KEYSTORE`) it signs with a debug key it makes once in `~/.android`; keep that one too, because Android updates an app only with the same key (over one with another it says "App not installed", and no more). Each computer makes its own, so copy the file to every one you build on.
 
 - GitHub makes the APK with each release, as it does the Linux and Windows files (`.github/workflows/release.yml`), signed with the key in two of the repository's secrets. Until they are set the Android job makes nothing and says so. To make a key and set them, once (Settings > Secrets and variables > Actions on GitHub does the same as `gh`):
 
