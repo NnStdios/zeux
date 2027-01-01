@@ -428,6 +428,7 @@ struct Account {
     last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
     /// The order last told (Cinny's or Element's): told again only when it changes.
     last_order: Option<Vec<zeux_core::OrderItem>>,
+    last_rail: Option<String>,
     marks: Marks,
     /// Rooms already checked by `repair_dms`.
     dm_checked: HashSet<OwnedRoomId>,
@@ -490,7 +491,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, marks: Marks::default(), dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: Default::default(), checks: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, last_rail: None, marks: Marks::default(), dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: Default::default(), checks: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -878,6 +879,15 @@ impl Account {
                         tokio::spawn(async move {
                             if let Err(e) = order::tell(&c, &items).await {
                                 let _ = tx.send(format!("notice:Couldn't tell your other clients the order of the servers: {}", short_err(&e.to_string())));
+                            }
+                        });
+                        continue;
+                    }
+                    if let AccountCommand::TellRail { doc, first } = cmd {
+                        let (c, tx) = (self.client.clone(), fetched_tx.clone());
+                        tokio::spawn(async move {
+                            if let Err(e) = order::tell_rail(&c, &doc, first).await {
+                                let _ = tx.send(format!("notice:Couldn't tell your other devices the order of the servers: {}", short_err(&e.to_string())));
                             }
                         });
                         continue;
@@ -1497,6 +1507,7 @@ impl Account {
             | AccountCommand::OwnPage { .. }
             | AccountCommand::Profile(_)
             | AccountCommand::TellOrder { .. }
+            | AccountCommand::TellRail { .. }
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
             | AccountCommand::Decline { .. }
@@ -2117,7 +2128,7 @@ impl Account {
             debug_rooms(&self.client, &self.ctx.dir.join("rooms.log")).await;
         }
         if self.last_servers.as_ref().is_some_and(|(s, d)| *s == servers && *d == dms) {
-            return;
+            return self.publish_rail().await;
         }
         self.last_servers = Some((servers.clone(), dms.clone()));
         self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers, dms });
@@ -2127,6 +2138,21 @@ impl Account {
             if !items.is_empty() {
                 self.ctx.send(Event::ServerOrder { account: self.ctx.id.clone(), items });
             }
+        }
+        self.publish_rail().await;
+    }
+
+    /// The rail as another device left it, when that changed (none there: said once in step with
+    /// the server).
+    async fn publish_rail(&mut self) {
+        let doc = match order::rail(&self.client).await {
+            Some(d) => d,
+            None if self.status == Status::Connected => String::new(),
+            None => return,
+        };
+        if self.last_rail.as_ref() != Some(&doc) {
+            self.last_rail = Some(doc.clone());
+            self.ctx.send(Event::RailOrder { account: self.ctx.id.clone(), doc });
         }
     }
 }

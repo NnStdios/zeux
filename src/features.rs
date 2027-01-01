@@ -299,6 +299,9 @@ pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
         }
     }
     let ids: Vec<String> = listed.iter().map(|(id, _, _)| id.clone()).collect();
+    if app.x.order.waits() && app.x.order.arrived(&crate::backend::rail_keys(&ids)) {
+        crate::rail::save(&app.x.order);
+    }
     let rows = app.x.order.arrange(&ids);
     let p = &app.profiles[app.p];
     let at = |id: &str| listed.iter().find(|(i, _, _)| i == id).map(|&(_, w, s)| (w, s));
@@ -3172,6 +3175,7 @@ pub fn wire(win: &AppWindow) {
         save_soon(&ui);
     });
     s.on_tell_order_changed(|| {
+        with_app(crate::backend::share_order_changed);
         crate::backend::tell_order_soon(&ui());
         save_soon(&ui());
     });

@@ -61,6 +61,8 @@ libloading = "0.8"
 # (KeePassXC's messages: src/keepass.rs; what `pactl` says plays: src/screens.rs)
 serde_json = "1"
 base64 = "0.22"
+# (a server as your other devices know it: src/rail.rs; already in the tree)
+sha2 = "0.10"
 # Every emoji with its name, group and :shortcodes:, for the pickers and their search.
 emojis = "0.9"
 

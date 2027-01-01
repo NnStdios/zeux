@@ -872,6 +872,9 @@ pub enum Event {
     /// How the account's own client orders its servers (Matrix: Cinny's sidebar with its
     /// folders, else Element's space order). Server ids as in `ServerInfo::id`.
     ServerOrder { account: String, items: Vec<OrderItem> },
+    /// Matrix: the whole rail as another Zeux of yours left it with this account (its JSON,
+    /// src/rail.rs); empty: none did.
+    RailOrder { account: String, doc: String },
     /// An account signed in for the first time gets its rooms bit by bit (`coming`), up to
     /// here (false): what's unread in them isn't news.
     FirstRooms { account: String, coming: bool },
@@ -1307,6 +1310,9 @@ pub enum AccountCommand {
     /// Matrix: how you ordered the account's servers here, for your other clients (the other way
     /// of `Event::ServerOrder`).
     TellOrder { items: Vec<OrderItem> },
+    /// Matrix: the whole rail, kept with the account for your other devices' Zeux (the other way
+    /// of `Event::RailOrder`). `first`: only when there is none yet.
+    TellRail { doc: String, first: bool },
     /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
     Browse { server: String },
     /// Matrix: join one of them, or ask to be let in (`JoinHow::Ask`).

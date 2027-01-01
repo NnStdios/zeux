@@ -3,6 +3,11 @@
 //! space on two accounts is two places. Servers not in the file go after the rest in the order
 //! the accounts give them; an account's first list can come with an order of its own (Cinny's
 //! folders, Element's space order), which is taken while none of its servers are placed yet.
+//!
+//! Zeux on your other devices has the same rail: a copy of it is kept with each Matrix account
+//! (`Doc`), and the newest one counts. An account's id is another one on every device, and a
+//! homeserver has no business knowing your servers elsewhere, so a server is a hash there
+//! (`key`). One that isn't here (yet) keeps its place as `key:…`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,6 +15,9 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Order {
+    /// When the rail your devices share was last arranged, here or there (ms; 0: never told).
+    #[serde(default, skip_serializing_if = "never")]
+    pub told: u64,
     #[serde(default, rename = "item")]
     pub items: Vec<Item>,
     /// How a server's rooms are ordered, by the server: "space" (as the space has them),
@@ -46,6 +54,54 @@ pub struct Folder {
     pub open: bool,
     #[serde(default)]
     pub servers: Vec<String>,
+}
+
+fn never(t: &u64) -> bool {
+    *t == 0
+}
+
+/// The rail as your devices tell each other.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Doc {
+    #[serde(default)]
+    pub time: u64,
+    #[serde(default)]
+    pub items: Vec<DocItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DocItem {
+    Server(String),
+    Folder { name: String, servers: Vec<String> },
+}
+
+const KEY: &str = "key:";
+
+/// A server for every device: a hash of its platform and its id there, and one with your name
+/// there too, which tells two of your accounts in the same server apart.
+pub fn key(protocol: &str, handle: &str, server: &str) -> String {
+    use sha2::Digest;
+    let hash = |s: String| sha2::Sha256::digest(s.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect::<String>();
+    let own = if handle.is_empty() { String::new() } else { hash(format!("{protocol}\n{server}\n{handle}")) };
+    format!("{}.{own}", hash(format!("{protocol}\n{server}")))
+}
+
+/// Which of the servers here (id, key) each key is: the same account's first, then the same
+/// server on whatever account is left.
+fn servers_of(keys: &[String], here: &[(String, String)]) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = vec![None; keys.len()];
+    let whole = |k: &str| !k.ends_with('.');
+    let server = |k: &str| k.split('.').next().unwrap_or("").to_string();
+    for exact in [true, false] {
+        for (i, k) in keys.iter().enumerate().filter(|(_, k)| !k.is_empty()) {
+            if out[i].is_none() {
+                let same = |h: &str| if exact { h == k && whole(h) } else { server(h) == server(k) };
+                out[i] = here.iter().find(|(id, h)| same(h) && !out.iter().flatten().any(|o| o == id)).map(|(id, _)| id.clone());
+            }
+        }
+    }
+    out
 }
 
 /// A row of the rail.
@@ -94,6 +150,15 @@ pub fn save(o: &Order) {
             }
         }
         Err(e) => eprintln!("zeux: can't write rail.toml: {e}"),
+    }
+}
+
+/// The rail as it was before another device's first took its place, kept beside it.
+pub fn keep_before() {
+    let Some(p) = path() else { return };
+    let kept = p.with_file_name("rail.before-sync.toml");
+    if p.exists() && !kept.exists() {
+        let _ = std::fs::copy(&p, &kept);
     }
 }
 
@@ -435,6 +500,119 @@ impl Order {
             .collect()
     }
 
+    /// The order the profiles share.
+    fn common(&mut self) -> &mut Vec<Item> {
+        if self.live.is_some() { &mut self.shared } else { &mut self.items }
+    }
+
+    /// The servers the shared order places that this device has (or had).
+    pub fn placed_here(&self) -> Vec<String> {
+        let items = if self.live.is_some() { &self.shared } else { &self.items };
+        let all = items.iter().flat_map(|i| match i {
+            Item::Server { server } => std::slice::from_ref(server),
+            Item::Folder(f) => f.servers.as_slice(),
+        });
+        all.filter(|s| !s.starts_with(KEY)).cloned().collect()
+    }
+
+    /// The shared order for your other devices.
+    pub fn doc(&self, key: &dyn Fn(&str) -> String) -> Vec<DocItem> {
+        let items = if self.live.is_some() { &self.shared } else { &self.items };
+        let key = |s: &String| s.strip_prefix(KEY).map_or_else(|| key(s), str::to_string);
+        items
+            .iter()
+            .map(|i| match i {
+                Item::Server { server } => DocItem::Server(key(server)),
+                Item::Folder(f) => DocItem::Folder { name: f.name.clone(), servers: f.servers.iter().map(key).collect() },
+            })
+            .collect()
+    }
+
+    /// Another device's order is the shared one now. `here`: the servers this device has or has
+    /// placed, with their keys; those the other doesn't know go at the end, as they were.
+    pub fn adopt(&mut self, doc: &Doc, here: &[(String, String)]) {
+        let keys: Vec<String> = doc.items.iter().flat_map(|i| match i {
+            DocItem::Server(k) => std::slice::from_ref(k),
+            DocItem::Folder { servers, .. } => servers.as_slice(),
+        }).cloned().collect();
+        let found = servers_of(&keys, here);
+        let mut ids = keys.iter().zip(&found).map(|(k, f)| f.clone().unwrap_or_else(|| format!("{KEY}{k}")));
+        let was = std::mem::take(self.common());
+        let mut next = was.iter().filter_map(|i| if let Item::Folder(f) = i { Some(f.folder) } else { None }).max().unwrap_or(0);
+        let mut used: Vec<u32> = Vec::new();
+        let mut items: Vec<Item> = Vec::new();
+        for it in &doc.items {
+            match it {
+                DocItem::Server(_) => items.extend(ids.next().map(|server| Item::Server { server })),
+                DocItem::Folder { name, servers } => {
+                    let servers: Vec<String> = ids.by_ref().take(servers.len()).collect();
+                    // the folder it is here: open as you left it
+                    let same = was.iter().find_map(|i| match i {
+                        Item::Folder(f) if !used.contains(&f.folder) && f.servers.iter().any(|s| servers.contains(s)) => Some((f.folder, f.open)),
+                        _ => None,
+                    });
+                    let (folder, open) = same.unwrap_or_else(|| {
+                        next += 1;
+                        (next, false)
+                    });
+                    used.push(folder);
+                    items.push(Item::Folder(Folder { folder, name: name.clone(), open, servers }));
+                }
+            }
+        }
+        let missing = |s: &String| !s.starts_with(KEY) && !found.iter().flatten().any(|f| f == s);
+        for it in was {
+            match it {
+                Item::Server { server } if missing(&server) => items.push(Item::Server { server }),
+                Item::Folder(mut f) => {
+                    f.servers.retain(missing);
+                    if used.contains(&f.folder) {
+                        next += 1;
+                        f.folder = next;
+                    }
+                    if !f.servers.is_empty() {
+                        items.push(Item::Folder(f));
+                    }
+                }
+                Item::Server { .. } => {}
+            }
+        }
+        *self.common() = items;
+        self.told = doc.time;
+    }
+
+    /// Whether another device placed servers that aren't here.
+    pub fn waits(&self) -> bool {
+        let key = |s: &String| s.starts_with(KEY);
+        self.items.iter().chain(&self.shared).any(|i| match i {
+            Item::Server { server } => key(server),
+            Item::Folder(f) => f.servers.iter().any(key),
+        })
+    }
+
+    /// Servers that came take the places another device gave them.
+    pub fn arrived(&mut self, here: &[(String, String)]) -> bool {
+        let mut any = false;
+        for items in [&mut self.items, &mut self.shared] {
+            let mut all: Vec<&mut String> = items
+                .iter_mut()
+                .flat_map(|i| match i {
+                    Item::Server { server } => std::slice::from_mut(server).iter_mut(),
+                    Item::Folder(f) => f.servers.iter_mut(),
+                })
+                .collect();
+            let free: Vec<(String, String)> = here.iter().filter(|(id, _)| !all.iter().any(|s| *s == id)).cloned().collect();
+            let keys: Vec<String> = all.iter().map(|s| s.strip_prefix(KEY).unwrap_or("").to_string()).collect();
+            for (s, id) in all.iter_mut().zip(servers_of(&keys, &free)) {
+                if let Some(id) = id {
+                    **s = id;
+                    any = true;
+                }
+            }
+        }
+        any
+    }
+
     /// An account's own order, while none of its servers (`prefix`ed ids) are placed: they
     /// go at the end in that order, its folders as folders. Gives whether anything changed.
     pub fn suggest(&mut self, prefix: &str, order: &[Suggested]) -> bool {
@@ -572,6 +750,48 @@ mod tests {
         assert_eq!(flat(&o.arrange(&shown)), "[1 open a b d],  a,  b,  d,c");
         o.ungroup(f);
         assert_eq!(flat(&o.arrange(&shown)), "a,b,d,c");
+    }
+
+    #[test]
+    fn devices_share_the_rail() {
+        // an id is "account/server" here, the account "a" is "me", "b" is "you"
+        let k = |id: &str| {
+            let (a, s) = id.split_once('/').unwrap();
+            key("m", if a.starts_with('a') { "me" } else { "you" }, s)
+        };
+        let here = |v: &[&str]| v.iter().map(|s| (s.to_string(), k(s))).collect::<Vec<_>>();
+        let server = |s: &str| Item::Server { server: s.into() };
+        let folder = |n: u32, name: &str, open: bool, s: &[&str]| Item::Folder(Folder { folder: n, name: name.into(), open, servers: ids(s) });
+        let pc = Order { items: vec![server("b/1"), folder(4, "Work", true, &["a/2", "a/3"]), server("a/1"), server("a/gone")], ..Default::default() };
+        let doc = Doc { time: 9, items: pc.doc(&k) };
+        // as JSON and back
+        let doc: Doc = serde_json::from_str(&serde_json::to_string(&doc).unwrap()).unwrap();
+        // the phone's accounts have other ids; one server is only there, one not there yet
+        let mut phone = Order { items: vec![server("a9/5"), folder(1, "W", false, &["a9/3"]), server("a9/1")], ..Default::default() };
+        phone.adopt(&doc, &here(&["a9/1", "a9/3", "a9/5", "b9/1"]));
+        assert_eq!(phone.told, 9);
+        let key2 = format!("key:{}", k("a/2"));
+        let gone = format!("key:{}", k("a/gone"));
+        assert_eq!(phone.items, vec![server("b9/1"), folder(1, "Work", false, &[&key2, "a9/3"]), server("a9/1"), server(&gone), server("a9/5")]);
+        assert!(phone.waits());
+        assert!(phone.arrived(&here(&["a9/1", "a9/2", "a9/3"])));
+        assert_eq!(phone.items[1], folder(1, "Work", false, &["a9/2", "a9/3"]));
+        assert!(!phone.arrived(&here(&["a9/1", "a9/2", "a9/3"])));
+        // what it tells back is what it was told, and its own
+        let back = phone.doc(&k);
+        assert_eq!(back[..4], doc.items[..]);
+        // a nickname that changed: still the same server
+        let renamed = vec![("a9/1".to_string(), key("m", "other", "1"))];
+        let mut o = Order::default();
+        o.adopt(&Doc { time: 1, items: vec![DocItem::Server(k("a/1"))] }, &renamed);
+        assert_eq!(o.items, vec![server("a9/1")]);
+        // a profile's own order stays as it is
+        phone.set_own("Mine", true);
+        let own = phone.items.clone();
+        phone.adopt(&Doc { time: 10, items: vec![] }, &[]);
+        assert_eq!(phone.items, own);
+        // and the file keeps all of it
+        assert_eq!(toml::from_str::<Order>(&toml::to_string(&pc).unwrap()).unwrap().items, pc.items);
     }
 
     #[test]

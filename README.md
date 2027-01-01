@@ -22,7 +22,7 @@ Zeux is young and still changes a lot, so expect some rough edges.
 
 ## Features
 
-- **Everything in one place:** Home gathers mentions, direct messages and favourites from all your accounts.
+- **Everything in one place:** Home gathers mentions, direct messages and favourites from all your accounts. With a Matrix account, your servers' order and folders are the same on every device.
 - **Profiles:** group accounts however you like (Main, Work...) and switch between them with `Ctrl+Shift+H` / `L`. Use as many accounts per platform as you want.
 - **Looks:** 8 built-in themes, and nearly everything can be changed: colours, transparency, blur, corners, shadows, fonts, animations. Themes are plain files that apply as you save them.
 - **Keyboard:** get anywhere without the mouse, with an optional [vim mode](docs/VIM.md) that can read your own vim/nvim mappings.

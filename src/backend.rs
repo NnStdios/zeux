@@ -9,7 +9,7 @@
 use crate::checks::{Checks, Now};
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 use crate::screens::{Program, Source};
@@ -2041,8 +2041,81 @@ fn open_order(app: &mut App) {
     }
 }
 
-/// The rail was arranged: the Matrix accounts' other clients are told, if that's on. A little
-/// later, as one move often follows another.
+thread_local! {
+    /// The rail as each Matrix account keeps it for your devices.
+    static RAILS: RefCell<BTreeMap<String, crate::rail::Doc>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The servers' names for your other devices (`rail::key`), by their ids here.
+pub fn rail_keys(ids: &[String]) -> Vec<(String, String)> {
+    let handles: HashMap<String, String> = with_net(|n| n.accounts.iter().filter(|a| a.handle != a.id).map(|a| (a.id.clone(), a.handle.clone())).collect()).unwrap_or_default();
+    ids.iter()
+        .filter_map(|id| {
+            let (account, server) = id.split_once(SEP)?;
+            let protocol = account.split('/').next().unwrap_or("");
+            Some((id.clone(), crate::rail::key(protocol, handles.get(account).map_or("", |h| h), server)))
+        })
+        .collect()
+}
+
+/// The rail here as your other devices get it.
+fn rail_items(app: &App) -> Vec<crate::rail::DocItem> {
+    let keys: HashMap<String, String> = rail_keys(&app.x.order.placed_here()).into_iter().collect();
+    app.x.order.doc(&|id| keys.get(id).cloned().unwrap_or_default())
+}
+
+/// The newest rail your devices left with a Matrix account is this one's, and an account with an
+/// older one gets it.
+fn settle_rail(app: &mut App, ui: &AppWindow) {
+    if !st(ui).get_tell_order() || !is_real(app) {
+        return;
+    }
+    let newest = RAILS.with_borrow(|r| r.values().max_by_key(|d| d.time).cloned()).unwrap_or_default();
+    if newest.time > app.x.order.told {
+        crate::rail::keep_before();
+        let mut ids = app.x.order.placed_here();
+        for w in &app.prof().workspaces {
+            for s in &w.servers {
+                if !ids.iter().any(|i| *i == s.server.id.as_str()) {
+                    ids.push(s.server.id.to_string());
+                }
+            }
+        }
+        app.x.order.adopt(&newest, &rail_keys(&ids));
+        crate::rail::save(&app.x.order);
+        features::refresh_rail(app, ui);
+    }
+    // never told by any device: a computer's is the one to start from (at 1, so that whatever was
+    // really arranged is newer)
+    let first = app.x.order.told == 0;
+    if first {
+        if cfg!(target_os = "android") || app.x.order.placed_here().is_empty() {
+            return;
+        }
+        app.x.order.told = 1;
+        crate::rail::save(&app.x.order);
+    }
+    let on = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix" && a.status == core::Status::Connected).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    let doc = crate::rail::Doc { time: app.x.order.told, items: rail_items(app) };
+    for a in on {
+        let old = RAILS.with_borrow(|r| r.get(&a).is_some_and(|d| d.time < doc.time));
+        if let Some(text) = serde_json::to_string(&doc).ok().filter(|_| old) {
+            RAILS.with_borrow_mut(|r| r.insert(a.clone(), doc.clone()));
+            account_cmd(&a, AccountCommand::TellRail { doc: text, first: doc.time == 1 });
+        }
+    }
+}
+
+/// The setting was turned on: what your devices share already counts, not what's here.
+pub fn share_order_changed(app: &mut App, ui: &AppWindow) {
+    if st(ui).get_tell_order() && RAILS.with_borrow(|r| r.values().any(|d| d.time > 0)) {
+        app.x.order.told = 0;
+    }
+    settle_rail(app, ui);
+}
+
+/// The rail was arranged: your other devices are told, and the Matrix accounts' other clients, if
+/// that's on. A little later, as one move often follows another.
 pub fn tell_order_soon(ui: &AppWindow) {
     thread_local! {
         static TELL: slint::Timer = slint::Timer::default();
@@ -2050,11 +2123,18 @@ pub fn tell_order_soon(ui: &AppWindow) {
     if !st(ui).get_tell_order() {
         return TELL.with(|t| t.stop());
     }
-    TELL.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(2), || with_app(|app, _| tell_order(app))));
+    TELL.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(2), || with_app(tell_order)));
 }
 
-fn tell_order(app: &App) {
+fn tell_order(app: &mut App, ui: &AppWindow) {
     use crate::rail::Suggested;
+    let items = rail_items(app);
+    if RAILS.with_borrow(|r| r.values().max_by_key(|d| d.time).map_or(app.x.order.told > 0, |d| d.items != items)) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        app.x.order.told = now.max(app.x.order.told + 1);
+        crate::rail::save(&app.x.order);
+        settle_rail(app, ui);
+    }
     let accounts = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix" && a.status == core::Status::Connected).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
     for a in accounts {
         let items: Vec<core::OrderItem> = app
@@ -2695,6 +2775,14 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
                 features::suggest_order(app, ui, &account, &items);
             }
+            Event::RailOrder { account, doc } => {
+                if rebuild_needed {
+                    rebuild(app, ui);
+                    rebuild_needed = false;
+                }
+                RAILS.with_borrow_mut(|r| r.insert(account, serde_json::from_str(&doc).unwrap_or_default()));
+                settle_rail(app, ui);
+            }
             Event::Timeline { account, room, messages, at_start } => {
                 if rebuild_needed {
                     rebuild(app, ui);
@@ -3018,6 +3106,10 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
         crate::back::reopen(app, ui);
         show_ring(ui);
         crate::calls::show(app, ui);
+        // (an account that got through: what was arranged meanwhile)
+        if RAILS.with_borrow(|r| !r.is_empty()) {
+            settle_rail(app, ui);
+        }
     }
 }
 

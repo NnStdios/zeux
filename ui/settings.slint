@@ -822,8 +822,8 @@ component AccountsPage inherits VerticalLayout {
             padding-top: 4px;
             padding-bottom: 4px;
             SettingRow {
-                title: "The same server order in Element and Cinny";
-                desc: AppState.tell-order ? "Moving a Matrix space in the rail moves it there too, on every device. Cinny gets the folders as well; Element has none. A profile's own order stays here." : "Off: arranging the rail changes nothing outside Zeux.";
+                title: "The same server order on all your devices";
+                desc: AppState.tell-order ? "The rail with its folders is the same in Zeux everywhere you use one of your Matrix accounts, which keeps it (your servers as codes, the folders' names as they are). Element and Cinny get the order of the spaces too. A profile's own order stays here." : "Off: arranging the rail changes nothing but this device. Turned on, it takes the order your other devices share.";
                 Toggle { controlled: true; checked: AppState.tell-order; toggled(on) => { AppState.tell-order = on; AppState.tell-order-changed(); } }
             }
         }

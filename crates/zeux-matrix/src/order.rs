@@ -9,6 +9,26 @@ use matrix_sdk::ruma::serde::Raw;
 use serde_json::{Value, json};
 use zeux_core::OrderItem;
 
+/// The whole rail, for Zeux on your other devices: every platform's servers (each only as a hash,
+/// `src/rail.rs`) and the folders.
+const RAIL: &str = "com.nnstdios.zeux.rail";
+
+/// The rail another Zeux left with the account, as this one's last sync has it.
+pub async fn rail(client: &Client) -> Option<String> {
+    Some(client.account().account_data_raw(GlobalAccountDataEventType::from(RAIL)).await.ok()??.json().get().to_string())
+}
+
+pub async fn tell_rail(client: &Client, doc: &str, first: bool) -> Result<(), matrix_sdk::Error> {
+    let kind = GlobalAccountDataEventType::from(RAIL);
+    // (asked of the server: one put there a moment ago isn't in the last sync)
+    if first && client.account().fetch_account_data(kind.clone()).await?.is_some() {
+        return Ok(());
+    }
+    let content = serde_json::value::to_raw_value(&serde_json::from_str::<Value>(doc)?)?;
+    client.account().set_account_data_raw(kind, Raw::<AnyGlobalAccountDataEventContent>::from_json(content)).await?;
+    Ok(())
+}
+
 /// Element's own name for it, which other clients read too.
 const SPACE_ORDER: &str = "org.matrix.msc3230.space_order";
 
