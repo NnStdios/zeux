@@ -15,6 +15,11 @@ fn main() {
         // SAFETY: nothing else runs in this program yet
         unsafe { std::env::set_var("SLINT_LIVE_PREVIEW", "1") };
     }
+    // Slint goes deep into ui/: more than the 1 MB of stack a program's first thread has on Windows
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || share(live)).unwrap().join().expect("the UI couldn't be built");
+}
+
+fn share(live: bool) {
     let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
     slint_build::compile_with_config("../../ui/app.slint", config).expect("Slint UI compile failed");
 
