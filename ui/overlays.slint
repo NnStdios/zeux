@@ -2812,8 +2812,9 @@ export component VolumePop inherits Rectangle {
     // enough that nothing gets hidden); otherwise it stands above the button
     in property <bool> sideways;
     property <length> side: 82px;
-    property <bool> dragging;
-    property <bool> open: ta.has-hover || pta.has-hover || root.dragging;
+    out property <bool> dragging;
+    // (a finger has no place to rest: it opens the slider by holding the button and moving)
+    property <bool> open: root.dragging || (!AppState.touch && (ta.has-hover || pta.has-hover));
     // the slider is up, standing above the button
     out property <bool> standing: !root.sideways && (root.open || vs.pressed);
     width: root.size + (root.sideways && root.open ? root.side : 0px);
@@ -2834,6 +2835,46 @@ export component VolumePop inherits Rectangle {
             icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
             tint: root.tint;
             clicked => { AppState.player-cmd("mute", 0); }
+        }
+        // a finger: a tap mutes, held and dragged up or down (or to the sides) it sets the volume
+        if AppState.touch: hold := TouchArea {
+            property <length> from-x;
+            property <length> from-y;
+            property <float> from;
+            property <bool> turned;
+            x: -6px;
+            y: -6px;
+            width: root.size + 12px;
+            height: root.size + 12px;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    AppState.finger-grabs();
+                    self.from-x = self.mouse-x;
+                    self.from-y = self.mouse-y;
+                    self.from = AppState.player-mute ? 0 : AppState.player-volume;
+                    self.turned = false;
+                    root.dragging = true;
+                } else if (e.kind == PointerEventKind.up) {
+                    if (!self.turned) {
+                        AppState.player-cmd("mute", 0);
+                    }
+                    root.dragging = false;
+                } else if (e.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                }
+            }
+            moved => {
+                let by = ((self.mouse-x - self.from-x) - (self.mouse-y - self.from-y)) / 1px;
+                if (abs(by) > 6) {
+                    self.turned = true;
+                }
+                if (self.turned) {
+                    if (AppState.player-mute) {
+                        AppState.player-cmd("mute", 0);
+                    }
+                    AppState.player-cmd("volume", clamp(self.from + by * 0.8, 0, 150));
+                }
+            }
         }
         if root.sideways: Rectangle {
             x: root.size + 4px;
@@ -2874,6 +2915,19 @@ export component VolumePop inherits Rectangle {
                 height: parent.height - 20px;
                 value: AppState.player-mute ? 0 : AppState.player-volume / 150;
                 changed(v) => { AppState.player-cmd("volume", v * 150); }
+            }
+        }
+        if root.dragging && AppState.touch: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: -self.height;
+            width: 56px;
+            height: 24px;
+            border-radius: 12px;
+            background: #000000b0;
+            Text {
+                text: AppState.player-mute ? "muted" : AppState.player-volume + " %";
+                color: #ffffffe8;
+                font-size: Theme.fs-xs;
             }
         }
     }
@@ -3422,7 +3476,7 @@ export component PlayerView inherits Rectangle {
                         }
                         // the volume, after play and loop (as on YouTube): the slider opens while the
                         // pointer is on the button or the slider, or while it's dragged
-                        if !root.narrow: vol := Rectangle {
+                        if !root.narrow && !AppState.touch: vol := Rectangle {
                             property <bool> dragging;
                             property <bool> open: vol-ta.has-hover || self.dragging;
                             width: self.open ? 196px : 32px;
@@ -3464,16 +3518,11 @@ export component PlayerView inherits Rectangle {
                                 }
                             }
                         }
-                        if root.narrow && !root.hand: VolumePop {
+                        if root.narrow || AppState.touch: VolumePop {
                             y: (parent.height - self.height) / 2;
-                            size: 32px;
-                            icon-size: 18px;
+                            size: AppState.touch ? 40px : 32px;
+                            icon-size: AppState.touch ? 20px : 18px;
                             tint: #ffffffdd;
-                        }
-                        // (a phone has keys for how loud)
-                        if root.hand: PlayerButton {
-                            icon: AppState.player-mute ? Icons.volume-x : Icons.volume;
-                            clicked => { AppState.player-cmd("mute", 0); }
                         }
                         if !root.narrow: Rectangle { width: 6px; }
                         if !root.narrow: Text {
@@ -3568,7 +3617,7 @@ export component InlinePlayer inherits Rectangle {
     // as in the big player: DEL cycles auto, always, never
     property <bool> show-ui: AppState.player-ui-mode == 1 ? true
         : AppState.player-ui-mode == 2 ? false
-        : ta.has-hover || touch-up.running || AppState.player-paused || AppState.player-error != "";
+        : (ta.has-hover && !AppState.touch) || touch-up.running || vp.dragging || AppState.player-paused || AppState.player-error != "";
     // a finger doesn't hover: its tap brings the controls up for a while
     touch-up := Timer {
         interval: 3000ms;
@@ -3582,20 +3631,23 @@ export component InlinePlayer inherits Rectangle {
     // one after another (the rest is in the big player)
     property <bool> file: AppState.player-message >= 0;
     property <length> room: root.width - 14px;
+    // (a finger needs larger ones)
+    property <length> btn: AppState.touch ? 40px : 28px;
+    property <length> pic: AppState.touch ? 19px : 14px;
     // (how much the time takes, in whatever font)
     clock-wide := Text {
         visible: false;
         text: root.clock(AppState.player-dur) + " / " + root.clock(AppState.player-dur);
         font-size: Theme.fs-xs;
     }
-    property <length> to-big: 88px + (Theme.phone ? 0px : 30px);
-    property <length> to-save: root.to-big + (root.file && !AppState.player-link ? 30px : 0px);
-    property <length> to-max: root.to-save + (Theme.phone ? 0px : 30px);
+    property <length> to-big: 3 * root.btn + 4px + (Theme.phone ? 0px : root.btn + 2px);
+    property <length> to-save: root.to-big + (root.file && !AppState.player-link ? root.btn + 2px : 0px);
+    property <length> to-max: root.to-save + (Theme.phone ? 0px : root.btn + 2px);
     property <length> to-time: root.to-max + clock-wide.preferred-width + 8px;
-    property <length> to-link: root.to-time + (root.file ? 30px : 0px);
-    property <length> to-loop: root.to-link + 30px;
+    property <length> to-link: root.to-time + (root.file ? root.btn + 2px : 0px);
+    property <length> to-loop: root.to-link + root.btn + 2px;
     property <length> to-speed: root.to-loop + 46px;
-    property <length> to-copy: root.to-speed + (root.file && !AppState.player-link ? 30px : 0px);
+    property <length> to-copy: root.to-speed + (root.file && !AppState.player-link ? root.btn + 2px : 0px);
     pure function clock(s: float) -> string {
         let t = max(0, floor(s));
         let m = floor(t / 60);
@@ -3769,7 +3821,9 @@ export component InlinePlayer inherits Rectangle {
         // and the speed, then the file (save, link, copy), bigger and fullscreen on the right
         Rectangle {
             y: parent.height - self.height;
-            height: 66px;
+            height: root.btn + 38px;
+            // (a finger on a bar that isn't there brings it up, and presses nothing in it)
+            visible: root.show-ui || !AppState.touch;
             opacity: root.show-ui ? 1 : 0;
             animate opacity { duration: Theme.anim; }
             background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
@@ -3796,16 +3850,16 @@ export component InlinePlayer inherits Rectangle {
                     spacing: 2px;
                     IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: AppState.player-error != "" ? Icons.refresh : AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("pause", 0); root.grab-keys(); }
                     }
                     if root.room >= root.to-loop: IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.repeat;
                         tint: #ffffffe0;
                         active: AppState.player-loop;
@@ -3813,9 +3867,17 @@ export component InlinePlayer inherits Rectangle {
                     }
                     // the volume: a slider opens beside the button while the pointer is on it, when
                     // every button has room even so; else it stands above the button
-                    VolumePop {
+                    vp := VolumePop {
                         y: (parent.height - self.height) / 2;
-                        sideways: root.room >= root.to-copy + 88px;
+                        size: root.btn;
+                        changed dragging => {
+                            if (!self.dragging) {
+                                touch-up.start();
+                                touch-up.restart();
+                            }
+                        }
+                        icon-size: root.pic;
+                        sideways: !AppState.touch && root.room >= root.to-copy + 88px;
                     }
                     if root.room >= root.to-time: Rectangle { width: 4px; }
                     if root.room >= root.to-time: Text {
@@ -3833,8 +3895,8 @@ export component InlinePlayer inherits Rectangle {
                     Rectangle { horizontal-stretch: 1; }
                     if root.file && !AppState.player-link && root.room >= root.to-save: IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.download;
                         busy: AppState.player-saving;
                         tint: #ffffffe0;
@@ -3842,16 +3904,16 @@ export component InlinePlayer inherits Rectangle {
                     }
                     if root.file && root.room >= root.to-link: IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.link;
                         tint: #ffffffe0;
                         clicked => { AppState.copy-link(AppState.player-message); }
                     }
                     if root.file && !AppState.player-link && root.room >= root.to-copy: IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.copy;
                         tint: #ffffffe0;
                         clicked => { AppState.copy-media(AppState.player-message); }
@@ -3859,8 +3921,8 @@ export component InlinePlayer inherits Rectangle {
                     if root.room >= root.to-time + 6px: Rectangle { width: 6px; }
                     if !Theme.phone && root.room >= root.to-big: IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.maximize-2;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("inline", 0); }
@@ -3868,16 +3930,16 @@ export component InlinePlayer inherits Rectangle {
                     // the whole window, not the screen; back into the chat after
                     if !Theme.phone && root.room >= root.to-max: IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.fill-window;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("expand", 1); }
                     }
                     IconButton {
                         y: (parent.height - self.height) / 2;
-                        size: 28px;
-                        icon-size: 14px;
+                        size: root.btn;
+                        icon-size: root.pic;
                         icon: Icons.fullscreen;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("expand", 2); }
