@@ -2519,6 +2519,9 @@ export global AppState {
     in-out property <[GalleryItem]> gallery;
     in-out property <bool> gallery-done;
     in-out property <int> gallery-picked;
+    // the oldest first (the newest, if not); kept
+    in-out property <bool> gallery-oldest;
+    callback gallery-turn();
     callback gallery-pick(int);
     callback gallery-more();
     callback gallery-send();

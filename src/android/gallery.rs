@@ -1,4 +1,4 @@
-//! The phone's pictures and videos, newest first, to send from the message box's "+"
+//! The phone's pictures and videos, newest first (or oldest), to send from the message box's "+"
 //! (ui/overlays.slint `GallerySheet`). Android lists them and makes the small pictures
 //! (ZeuxActivity `gallery`); what is picked comes as any picked file does.
 
@@ -20,20 +20,26 @@ thread_local! {
     /// More were asked for, and how many that were.
     static COMING: Cell<bool> = const { Cell::new(false) };
     static ASKED: Cell<usize> = const { Cell::new(0) };
+    /// Which listing this is: what still comes of one before is dropped.
+    static RUN: Cell<u32> = const { Cell::new(0) };
+}
+
+/// From the start (`more` lists it).
+fn anew() {
+    SHOWN.with(|m| m.set_vec(vec![]));
+    ASKED.set(0);
+    COMING.set(false);
+    RUN.set(RUN.get() + 1);
 }
 
 /// The sheet opens: empty, and filled as the pictures come.
 pub fn open(ui: &AppWindow) {
     let s = st(ui);
-    SHOWN.with(|m| {
-        m.set_vec(vec![]);
-        s.set_gallery(ModelRc::from(m.clone()));
-    });
+    anew();
+    SHOWN.with(|m| s.set_gallery(ModelRc::from(m.clone())));
     PICKED.take();
     s.set_gallery_picked(0);
     s.set_gallery_done(false);
-    ASKED.set(0);
-    COMING.set(false);
     s.set_show_gallery(true);
     access(ui);
 }
@@ -62,7 +68,18 @@ pub fn more() {
     }
     let from = ASKED.get();
     ASKED.set(from + PAGE);
-    tell(jni_str!("gallery"), jni_sig!((JString, JString) -> void), &[&from.to_string(), &PAGE.to_string()]);
+    let order = if st(&crate::ui()).get_gallery_oldest() { "oldest" } else { "newest" };
+    tell(jni_str!("gallery"), jni_sig!((JString, JString, JString, JString) -> void), &[&from.to_string(), &PAGE.to_string(), order, &RUN.get().to_string()]);
+}
+
+/// The other end first (`AppState.gallery-oldest`, kept in the preferences). What is picked stays.
+pub fn turn(ui: &AppWindow) {
+    let s = st(ui);
+    s.set_gallery_oldest(!s.get_gallery_oldest());
+    s.invoke_caret_changed();
+    s.set_gallery_done(false);
+    anew();
+    more();
 }
 
 pub fn pick(ui: &AppWindow, i: usize) {
@@ -111,8 +128,9 @@ pub fn close(ui: &AppWindow) {
 /// Some of what `more` asked for: their ids, each with how long it is (a video) and the file with
 /// its small picture, a tab between them. `last`: that's all of these.
 #[jni_mangle("com.nnstdios.zeux.ZeuxActivity", "galleryCame")]
-pub fn came<'l>(mut env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, items: JObjectArray<'l, JString<'l>>, last: jni::sys::jboolean) {
+pub fn came<'l>(mut env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, run: JString<'l>, items: JObjectArray<'l, JString<'l>>, last: jni::sys::jboolean) {
     env.with_env(|env| {
+        let run = run.try_to_string(env)?;
         let items: Vec<(String, String, Option<zeux_core::media::Picture>)> = paths(env, &items)?
             .iter()
             .filter_map(|l| {
@@ -124,13 +142,14 @@ pub fn came<'l>(mut env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, items: JOb
             .collect();
         let _ = slint::invoke_from_event_loop(move || {
             let ui = crate::ui();
-            if !st(&ui).get_show_gallery() {
+            if !st(&ui).get_show_gallery() || run != RUN.get().to_string() {
                 return;
             }
             let n = SHOWN.with(|m| {
                 for (id, long, pic) in items {
                     let image = pic.as_ref().map(backend::to_image).unwrap_or_else(Image::default);
-                    m.push(GalleryItem { id: id.into(), long: long.into(), image, pick: 0 });
+                    let pick = PICKED.with(|p| p.borrow().iter().position(|x| *x == id).map_or(0, |at| at as i32 + 1));
+                    m.push(GalleryItem { id: id.into(), long: long.into(), image, pick });
                 }
                 m.row_count()
             });
@@ -158,9 +177,7 @@ pub fn answered<'l>(_env: EnvUnowned<'l>, _: jni::objects::JClass<'l>) {
         if may != "none" {
             PICKED.take();
             st(&ui).set_gallery_picked(0);
-            SHOWN.with(|m| m.set_vec(vec![]));
-            ASKED.set(0);
-            COMING.set(false);
+            anew();
             more();
         }
     });

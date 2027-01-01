@@ -73,7 +73,7 @@ public class ZeuxActivity extends NativeActivity {
     private static final int PICK = 1;
     private static final int ASKED = 2;
     private static final int GALLERY = 3;
-    private volatile int galleryRun;
+    private volatile String galleryRun = "";
 
     static {
         // (NativeActivity loads it too, but only a library loaded here finds the native methods)
@@ -98,7 +98,7 @@ public class ZeuxActivity extends NativeActivity {
     private static native void signIn(String user, String password);
 
     /** Some of the phone's pictures and videos ("id, length, small picture", tabs between). */
-    private static native void galleryCame(String[] items, boolean last);
+    private static native void galleryCame(String run, String[] items, boolean last);
 
     /** Android's question whether Zeux may see them was answered. */
     private static native void galleryAnswered();
@@ -245,18 +245,24 @@ public class ZeuxActivity extends NativeActivity {
         }
     }
 
-    /** `count` of the phone's pictures and videos from the `from`th on, newest first (galleryCame). */
-    public void gallery(String from, String count) {
+    /**
+     * `count` of the phone's pictures and videos from the `from`th on, in the `order` "newest" or
+     * "oldest" first (galleryCame). That goes by when they were taken, which only a file with a
+     * date in it has, and else by the file's own date: when it came to this phone says little (all
+     * of them on one day, with a new phone). `run`: which listing it is, told with each part.
+     */
+    public void gallery(String from, String count, String order, String run) {
         // (from the start again: what was being listed before stops)
-        int run = from.equals("0") ? ++galleryRun : galleryRun;
+        galleryRun = run;
         in(() -> {
             Uri files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL);
             String[] columns = { MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.Files.FileColumns.DURATION };
             Bundle how = new Bundle();
             how.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaStore.Files.FileColumns.MEDIA_TYPE + " IN ("
                 + MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE + "," + MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO + ")");
-            how.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[] { MediaStore.Files.FileColumns.DATE_ADDED, MediaStore.Files.FileColumns._ID });
-            how.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+            String way = order.equals("oldest") ? " ASC" : " DESC";
+            how.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "COALESCE(" + MediaStore.Files.FileColumns.DATE_TAKEN + ","
+                + MediaStore.Files.FileColumns.DATE_MODIFIED + "*1000)" + way + "," + MediaStore.Files.FileColumns._ID + way);
             how.putInt(ContentResolver.QUERY_ARG_LIMIT, Integer.parseInt(count));
             how.putInt(ContentResolver.QUERY_ARG_OFFSET, Integer.parseInt(from));
             List<String> out = new ArrayList<>();
@@ -264,7 +270,7 @@ public class ZeuxActivity extends NativeActivity {
             dir.mkdirs();
             try (Cursor c = getContentResolver().query(files, columns, how, null)) {
                 while (c != null && c.moveToNext()) {
-                    if (run != galleryRun) {
+                    if (!run.equals(galleryRun)) {
                         return;
                     }
                     boolean video = c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
@@ -275,14 +281,14 @@ public class ZeuxActivity extends NativeActivity {
                     out.add(id + "\t" + length + "\t" + small(id, dir));
                     // (a few at a time: making the small ones takes a while the first time)
                     if (out.size() == 12) {
-                        galleryCame(out.toArray(new String[0]), false);
+                        galleryCame(run, out.toArray(new String[0]), false);
                         out.clear();
                     }
                 }
             } catch (RuntimeException e) {
                 Log.w(TAG, "can't list the pictures", e);
             }
-            galleryCame(out.toArray(new String[0]), true);
+            galleryCame(run, out.toArray(new String[0]), true);
         });
     }
 

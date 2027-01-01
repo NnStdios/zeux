@@ -2321,6 +2321,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.show_joins = s.get_show_joins();
     p.ask_where = s.get_ask_where();
     p.stay_connected = s.get_stay_connected();
+    p.gallery_oldest = s.get_gallery_oldest();
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
@@ -2580,6 +2581,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         zeux_core::time::set_twelve(p.clock_12);
         s.set_ask_where(p.ask_where);
         s.set_stay_connected(p.stay_connected);
+        s.set_gallery_oldest(p.gallery_oldest);
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
         s.set_scroll_curve(p.scroll_curve.clone().into());

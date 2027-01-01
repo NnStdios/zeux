@@ -3861,7 +3861,7 @@ export component KeysDialog inherits Glass {
     }
 }
 
-// The phone's pictures and videos, newest first, to pick some to send (Android).
+// The phone's pictures and videos, to pick some to send (Android).
 export component GallerySheet inherits Glass {
     popup: true;
     hole-key: "gallery";
@@ -3876,7 +3876,7 @@ export component GallerySheet inherits Glass {
             spacing: 8px;
             padding-left: 6px;
             Text {
-                text: AppState.gallery-picked == 0 ? "Pictures & videos" : AppState.gallery-picked + " picked";
+                text: AppState.gallery-picked == 0 ? "Gallery" : AppState.gallery-picked + " picked";
                 color: Theme.text;
                 font-size: Theme.fs-lg;
                 font-weight: 700;
@@ -3884,6 +3884,7 @@ export component GallerySheet inherits Glass {
                 horizontal-stretch: 1;
                 overflow: elide;
             }
+            if AppState.gallery-access != "none" && AppState.gallery-picked == 0: Button { text: AppState.gallery-oldest ? "Oldest ↑" : "Newest ↓"; kind: "ghost"; clicked => { AppState.gallery-turn(); } }
             if AppState.gallery-access == "some": Button { text: "More…"; kind: "ghost"; clicked => { AppState.gallery-allow(); } }
             Button { text: "Files…"; kind: "secondary"; clicked => { AppState.gallery-files(); } }
             if AppState.gallery-picked > 0: Button { text: "Add"; clicked => { AppState.gallery-send(); } }

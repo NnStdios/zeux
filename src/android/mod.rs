@@ -189,6 +189,7 @@ pub fn start(ui: &AppWindow) {
     s.on_gallery_send(|| gallery::send(&crate::ui()));
     s.on_gallery_allow(gallery::page);
     s.on_gallery_close(|| gallery::close(&crate::ui()));
+    s.on_gallery_turn(|| gallery::turn(&crate::ui()));
     s.on_gallery_files(|| {
         gallery::close(&crate::ui());
         with_app(backend::attach);
