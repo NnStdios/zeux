@@ -123,6 +123,7 @@ export global Theme {
     in-out property <length> safe-bottom;
     // the room for a dialog, and how far one keeps from the window's sides
     out property <length> free-h: win-h - safe-top - safe-bottom;
+    out property <length> dialog-h: max(120px, free-h - 16px);
     // where a popover `h` high begins in a window `room` high, clear of a phone's status bar:
     // from `under` down; if it doesn't fit there, up from `over`; if not there either, as low as
     // it goes. `up`: upwards first

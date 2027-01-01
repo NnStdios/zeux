@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Account, CheckSide } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, Toggle, SearchField, Segmented, LineInput, SoftScroll, Dropdown } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, Toggle, SearchField, Segmented, LineInput, SoftScroll, DialogScroll, Dropdown } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
 export component SecretField inherits Rectangle {
@@ -154,7 +154,7 @@ export component AccountDialog inherits Glass {
     hole-key: "account";
     covers-app: true;
     width: min(580px, Theme.win-w - 16px);
-    height: dl.preferred-height;
+    height: min(dl.preferred-height, Theme.dialog-h);
     property <Account> a: AppState.account-shown;
     property <string> step: AppState.e2ee-step;
     property <string> key-in;
@@ -164,73 +164,335 @@ export component AccountDialog inherits Glass {
     property <bool> confirm-out;
     // the list of where it's signed in is open
     property <bool> sessions;
-    dl := VerticalLayout {
-        padding: 22px;
-        spacing: 16px;
-        HorizontalLayout {
-            spacing: 12px;
-            Avatar {
-                size: 40px;
-                initials: a.initials;
-                url: a.avatar;
-                tone: a.color;
-                protocol: a.protocol;
-                ring: Theme.popup;
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Text {
-                    text: a.handle;
-                    color: Theme.text;
-                    font-size: Theme.fs-lg;
-                    font-weight: 750;
-                }
-                Text {
-                    text: a.server;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                }
-            }
-            Chip {
-                y: (parent.height - self.height) / 2;
-                text: a.off ? "Off" : a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
-                tone: a.off ? Theme.text-faint : a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
-            }
-            IconButton {
-                icon: Icons.x;
-                y: (parent.height - self.height) / 2;
-                clicked => { AppState.account-action("close", ""); }
-            }
-        }
-        if a.status != "connected" && a.status != "connecting" && a.note != "": Line {
-            text: a.note;
-            color: Theme.danger;
-        }
-
-        if a.id != "": HorizontalLayout {
+    DialogScroll {
+        content-height: dl.preferred-height;
+        dl := VerticalLayout {
+            width: root.width;
+            padding: 22px;
             spacing: 16px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Label { text: "CONNECT"; }
-                Line { text: a.off ? "Off: it stays signed in, but nothing comes and nobody sees you there, also after a restart." : "On, in every profile. Off: it stays signed in, but nothing comes."; }
+            HorizontalLayout {
+                spacing: 12px;
+                Avatar {
+                    size: 40px;
+                    initials: a.initials;
+                    url: a.avatar;
+                    tone: a.color;
+                    protocol: a.protocol;
+                    ring: Theme.popup;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: a.handle;
+                        color: Theme.text;
+                        font-size: Theme.fs-lg;
+                        font-weight: 750;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    Text {
+                        text: a.server;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+                Chip {
+                    y: (parent.height - self.height) / 2;
+                    text: a.off ? "Off" : a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
+                    tone: a.off ? Theme.text-faint : a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
+                }
+                IconButton {
+                    icon: Icons.x;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { AppState.account-action("close", ""); }
+                }
             }
-            Toggle { controlled: true; checked: !a.off; toggled(on) => { AppState.account-action(on ? "on" : "off", ""); } }
-        }
+            if a.status != "connected" && a.status != "connecting" && a.note != "": Line {
+                text: a.note;
+                color: Theme.danger;
+            }
 
-        // ---------------- how others see you ----------------
-        if a.profile && a.status == "connected" && step == "idle": VerticalLayout {
-            spacing: 8px;
-            Field {
-                label: "YOUR NAME";
-                placeholder: a.handle;
-                value: a.name;
-                save(t) => { AppState.account-action("name", t); }
+            if a.id != "": HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Label { text: "CONNECT"; }
+                    Line { text: a.off ? "Off: it stays signed in, but nothing comes and nobody sees you there, also after a restart." : "On, in every profile. Off: it stays signed in, but nothing comes."; }
+                }
+                Toggle { controlled: true; checked: !a.off; toggled(on) => { AppState.account-action(on ? "on" : "off", ""); } }
             }
-            VerticalLayout {
+
+            // ---------------- how others see you ----------------
+            if a.profile && a.status == "connected" && step == "idle": VerticalLayout {
+                spacing: 8px;
+                Field {
+                    label: "YOUR NAME";
+                    placeholder: a.handle;
+                    value: a.name;
+                    save(t) => { AppState.account-action("name", t); }
+                }
+                VerticalLayout {
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
+                        if AppState.picture-accounts-here > 1 && AppState.picture-accounts-here < AppState.picture-accounts: Button { text: "For this profile…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-here", ""); } }
+                        if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
+                        if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
+                    }
+                }
+            }
+
+            if a.id != "" && a.no-picture != "": VerticalLayout {
+                spacing: 10px;
+                Label { text: "YOUR PICTURE"; }
+                Line { text: a.no-picture; }
+            }
+
+            // ---------------- Matrix: encryption ----------------
+            if a.protocol == "matrix": VerticalLayout {
+                spacing: 12px;
+                StatusRow {
+                    label: "This session";
+                    ok: AppState.e2ee-verified;
+                    yes: "Verified";
+                    no: "Not verified";
+                }
+                StatusRow {
+                    label: "Recovery key";
+                    ok: AppState.e2ee-recovery;
+                    yes: "Set up";
+                    // (before it's verified, a session can't tell whether the account has one)
+                    no: AppState.e2ee-verified ? "Not set up" : "Not on this session";
+                }
+
+                if step == "setup": VerticalLayout {
+                    spacing: 10px;
+                    Line { text: "Your messages are end-to-end encrypted. Make a recovery key: with it, any new session (or this one after a reinstall) can read your encrypted history. Keep it somewhere safe, like a password manager."; }
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
+                        Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
+                    }
+                }
+
+                if step == "verify": VerticalLayout {
+                    spacing: 10px;
+                    Line { text: "Verify this session so it can read your encrypted history and others can trust it. Use your recovery key, or confirm emoji on a session where you're already signed in."; }
+                    Label { text: "RECOVERY KEY"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SecretField {
+                            horizontal-stretch: 1;
+                            placeholder: "EsT… (48 characters, spaces don't matter)";
+                            mono: true;
+                            text <=> root.key-in;
+                            accepted => { AppState.account-action("recover", root.key-in); }
+                        }
+                        Button { text: "Use key"; height: 34px; clicked => { AppState.account-action("recover", root.key-in); } }
+                    }
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
+                        if AppState.login-fill == "KeePassXC": Button { text: "Key from KeePassXC"; kind: "secondary"; enabled: !AppState.login-fill-busy; clicked => { AppState.account-action("find-key", ""); } }
+                        Button { text: "Verify with another session"; kind: "secondary"; clicked => { AppState.account-action("verify-device", ""); } }
+                    }
+                }
+
+                if step == "key": VerticalLayout {
+                    spacing: 10px;
+                    Line { text: "Your recovery key. Zeux doesn't keep it: save it now (copy it into a password manager, or save it to a file you keep safe)."; }
+                    Rectangle {
+                        height: kt.preferred-height + 20px;
+                        border-radius: Theme.r-md;
+                        background: Theme.hover;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        kt := TextInput {
+                            x: 12px;
+                            y: 10px;
+                            width: parent.width - 24px;
+                            text: AppState.e2ee-text;
+                            read-only: true;
+                            wrap: word-wrap;
+                            color: Theme.text;
+                            font-family: Theme.mono-family;
+                            font-size: Theme.fs-md;
+                            selection-background-color: Theme.selection(Theme.accent);
+                            selection-foreground-color: Theme.selection-text;
+                        }
+                    }
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { text: "Copy"; kind: "secondary"; clicked => { AppState.copy-text(AppState.e2ee-text); } }
+                        if AppState.login-fill == "KeePassXC": Button { text: "Save in KeePassXC"; kind: "secondary"; enabled: !AppState.login-fill-busy; clicked => { AppState.account-action("keep-key", AppState.e2ee-text); } }
+                        Button { text: "Save to file…"; kind: "secondary"; clicked => { AppState.account-action("save-key", AppState.e2ee-text); } }
+                        Button { text: "I saved it"; clicked => { AppState.account-action("idle", ""); } }
+                    }
+                }
+
+                if (step == "verify" || step == "key") && AppState.login-fill-note != "": Line {
+                    text: AppState.login-fill-note;
+                    color: Theme.text;
+                }
+
+                if step == "waiting": Line { text: AppState.e2ee-text; }
+
+                // (they have a dialog of their own)
+                if AppState.checks.length > 0: HorizontalLayout {
+                    spacing: 8px;
+                    Line {
+                        text: AppState.checks.length == 1 ? "A verification is under way." : AppState.checks.length + " verifications are under way.";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button { text: "Show"; kind: "secondary"; height: 30px; clicked => { AppState.account-action("show-checks", ""); } }
+                }
+
+                if step == "done" || step == "error": VerticalLayout {
+                    spacing: 10px;
+                    Line {
+                        text: AppState.e2ee-text;
+                        color: step == "error" ? Theme.danger : Theme.success;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Button { text: "OK"; clicked => { AppState.account-action("idle", ""); } }
+                    }
+                }
+
+                if AppState.e2ee-others.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Label { text: "ALSO WAITING"; }
+                    Rectangle {
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        background: Theme.glass;
+                        VerticalLayout {
+                            padding: 4px;
+                            for o in AppState.e2ee-others: Rectangle {
+                                height: 34px;
+                                border-radius: Theme.r-sm;
+                                background: ota.has-hover ? Theme.hover : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    Text { text: o.what; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                    Text { text: o.who; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
+                                }
+                                ota := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { AppState.account-action("show-check", o.account); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if step == "idle": VerticalLayout {
+                    spacing: 10px;
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        if !AppState.e2ee-verified: Button { text: "Verify this session…"; clicked => { AppState.account-action("show-verify", ""); } }
+                        if AppState.e2ee-verified && !AppState.e2ee-recovery: Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
+                        if AppState.e2ee-recovery: Button { text: "New recovery key"; kind: "secondary"; clicked => { AppState.account-action("new-recovery", ""); } }
+                    }
+                    HorizontalLayout {
+                        Label { text: "WHERE YOU'RE SIGNED IN"; horizontal-stretch: 1; vertical-alignment: center; }
+                        Button {
+                            text: AppState.sessions-loading ? "Loading…" : root.sessions ? "Hide" : "Show";
+                            kind: "ghost";
+                            height: 28px;
+                            clicked => {
+                                root.sessions = !root.sessions;
+                                if (root.sessions) {
+                                    AppState.account-action("sessions", "");
+                                }
+                            }
+                        }
+                    }
+                    if root.sessions && AppState.sessions-error != "": Line { text: AppState.sessions-error; color: Theme.danger; }
+                    if root.sessions && AppState.sessions.length > 0: Rectangle {
+                        height: min(230px, sl.preferred-height);
+                        ss := SoftScroll {
+                            content-height: sl.preferred-height;
+                            sl := VerticalLayout {
+                                width: ss.width;
+                                alignment: start;
+                                spacing: 2px;
+                                for x in AppState.sessions: HorizontalLayout {
+                                    height: 46px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text { text: x.name; color: Theme.text; font-size: Theme.fs-sm; font-weight: 650; overflow: elide; min-width: 0px; }
+                                        Text { text: x.under; color: Theme.text-faint; font-size: Theme.fs-xs; overflow: elide; min-width: 0px; }
+                                    }
+                                    Chip {
+                                        y: (parent.height - self.height) / 2;
+                                        text: x.verified ? "Verified" : "Not verified";
+                                        tone: x.verified ? Theme.success : Theme.warning;
+                                    }
+                                    if !x.this: Button {
+                                        y: (parent.height - self.height) / 2;
+                                        height: 28px;
+                                        text: "Sign out…";
+                                        kind: "ghost";
+                                        enabled: !AppState.sessions-loading;
+                                        clicked => { AppState.account-action("end-session", x.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Label { text: "ROOM KEYS (FILE)"; }
+                    Line {
+                        text: "A file with the keys of your encrypted rooms, locked with a passphrase. Element and other clients can import it too.";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                    }
+                    SecretField {
+                        placeholder: "Passphrase for the file";
+                        text <=> root.passphrase;
+                    }
+                    FlexboxLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { text: "Export…"; kind: "secondary"; height: 34px; enabled: root.passphrase != ""; clicked => { AppState.account-action("export-keys", root.passphrase); } }
+                        Button { text: "Import…"; kind: "secondary"; height: 34px; enabled: root.passphrase != ""; clicked => { AppState.account-action("import-keys", root.passphrase); } }
+                    }
+                }
+            }
+
+            // ---------------- the site itself ----------------
+            if a.own-page && !a.off: VerticalLayout {
+                spacing: 10px;
+                Label { text: "THE SITE ITSELF"; }
+                Line { text: "What Zeux doesn't do for you (friend requests, invites, settings, a captcha), you do on \{a.server}: it opens in a window, signed in as this account. If the site wanted something before you can write again, close the window once it's done."; }
                 HorizontalLayout {
+                    alignment: start;
+                    Button { text: "Open \{a.server}"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("own-page", ""); } }
+                }
+            }
+
+            // ---------------- Mumble: the certificate ----------------
+            if a.protocol == "mumble": VerticalLayout {
+                spacing: 10px;
+                Label { text: "YOUR PICTURE"; }
+                Line { text: "The others see it on every server of this identity, when the server allows pictures."; }
+                FlexboxLayout {
                     spacing: 8px;
                     alignment: start;
                     Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
@@ -238,304 +500,51 @@ export component AccountDialog inherits Glass {
                     if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
                     if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
                 }
-            }
-        }
-
-        if a.id != "" && a.no-picture != "": VerticalLayout {
-            spacing: 10px;
-            Label { text: "YOUR PICTURE"; }
-            Line { text: a.no-picture; }
-        }
-
-        // ---------------- Matrix: encryption ----------------
-        if a.protocol == "matrix": VerticalLayout {
-            spacing: 12px;
-            StatusRow {
-                label: "This session";
-                ok: AppState.e2ee-verified;
-                yes: "Verified";
-                no: "Not verified";
-            }
-            StatusRow {
-                label: "Recovery key";
-                ok: AppState.e2ee-recovery;
-                yes: "Set up";
-                no: "Not set up";
-            }
-
-            if step == "setup": VerticalLayout {
-                spacing: 10px;
-                Line { text: "Your messages are end-to-end encrypted. Make a recovery key: with it, any new session (or this one after a reinstall) can read your encrypted history. Keep it somewhere safe, like a password manager."; }
+                Label { text: "SERVERS"; }
                 HorizontalLayout {
                     spacing: 8px;
-                    alignment: end;
-                    Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
-                    Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
+                    Line { text: "Every server you add to this identity is you, with this name and certificate. Right-click a server to disconnect or remove it."; horizontal-stretch: 1; }
+                    Button { text: "Add a server…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("add-server", ""); } }
                 }
-            }
-
-            if step == "verify": VerticalLayout {
-                spacing: 10px;
-                Line { text: "Verify this session so it can read your encrypted history and others can trust it. Use your recovery key, or confirm emoji on a session where you're already signed in."; }
-                Label { text: "RECOVERY KEY"; }
+                Label { text: "CERTIFICATE"; }
+                Line { text: "On Mumble the certificate is who you are: keep a copy, or bring the one from your Mumble client (.p12, Mumble's Certificate Wizard → Export). Importing reconnects with it."; }
                 HorizontalLayout {
                     spacing: 8px;
                     SecretField {
                         horizontal-stretch: 1;
-                        placeholder: "EsT… (48 characters, spaces don't matter)";
-                        mono: true;
-                        text <=> root.key-in;
-                        accepted => { AppState.account-action("recover", root.key-in); }
+                        placeholder: "Password of the .p12 (if it has one)";
+                        text <=> root.cert-password;
                     }
-                    Button { text: "Use key"; height: 34px; clicked => { AppState.account-action("recover", root.key-in); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
-                    if AppState.login-fill == "KeePassXC": Button { text: "Key from KeePassXC"; kind: "secondary"; enabled: !AppState.login-fill-busy; clicked => { AppState.account-action("find-key", ""); } }
-                    Button { text: "Verify with another session"; kind: "secondary"; clicked => { AppState.account-action("verify-device", ""); } }
+                    Button { text: "Export…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("export-cert", root.cert-password); } }
+                    Button { text: "Import…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("import-cert", root.cert-password); } }
                 }
             }
 
-            if step == "key": VerticalLayout {
-                spacing: 10px;
-                Line { text: "Your recovery key. Zeux doesn't keep it: save it now (copy it into a password manager, or save it to a file you keep safe)."; }
-                Rectangle {
-                    height: kt.preferred-height + 20px;
-                    border-radius: Theme.r-md;
-                    background: Theme.hover;
-                    border-width: 1px;
-                    border-color: Theme.glass-border;
-                    kt := TextInput {
-                        x: 12px;
-                        y: 10px;
-                        width: parent.width - 24px;
-                        text: AppState.e2ee-text;
-                        read-only: true;
-                        wrap: word-wrap;
-                        color: Theme.text;
-                        font-family: Theme.mono-family;
-                        font-size: Theme.fs-md;
-                        selection-background-color: Theme.selection(Theme.accent);
-                        selection-foreground-color: Theme.selection-text;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    Button { text: "Copy"; kind: "secondary"; clicked => { AppState.copy-text(AppState.e2ee-text); } }
-                    if AppState.login-fill == "KeePassXC": Button { text: "Save in KeePassXC"; kind: "secondary"; enabled: !AppState.login-fill-busy; clicked => { AppState.account-action("keep-key", AppState.e2ee-text); } }
-                    Button { text: "Save to file…"; kind: "secondary"; clicked => { AppState.account-action("save-key", AppState.e2ee-text); } }
-                    Button { text: "I saved it"; clicked => { AppState.account-action("idle", ""); } }
-                }
-            }
-
-            if (step == "verify" || step == "key") && AppState.login-fill-note != "": Line {
-                text: AppState.login-fill-note;
-                color: Theme.text;
-            }
-
-            if step == "waiting": Line { text: AppState.e2ee-text; }
-
-            // (they have a dialog of their own)
-            if AppState.checks.length > 0: HorizontalLayout {
+            HorizontalLayout {
                 spacing: 8px;
-                Line {
-                    text: AppState.checks.length == 1 ? "A verification is under way." : AppState.checks.length + " verifications are under way.";
+                alignment: end;
+                // not while a verification or a new key is waiting on an answer
+                if !root.confirm-out && (step == "idle" || step == "done" || step == "error"): Button {
+                    text: "Sign out";
+                    kind: "ghost";
+                    clicked => { root.confirm-out = true; }
+                }
+                if root.confirm-out: Text {
+                    text: a.protocol == "matrix" ? "Sign out and delete this session's keys from this computer?" : "Remove this account and its certificate from this computer?";
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-sm;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                    wrap: word-wrap;
                 }
-                Button { text: "Show"; kind: "secondary"; height: 30px; clicked => { AppState.account-action("show-checks", ""); } }
-            }
-
-            if step == "done" || step == "error": VerticalLayout {
-                spacing: 10px;
-                Line {
-                    text: AppState.e2ee-text;
-                    color: step == "error" ? Theme.danger : Theme.success;
-                }
-                HorizontalLayout {
-                    alignment: end;
-                    Button { text: "OK"; clicked => { AppState.account-action("idle", ""); } }
-                }
-            }
-
-            if AppState.e2ee-others.length > 0: VerticalLayout {
-                spacing: 6px;
-                Label { text: "ALSO WAITING"; }
-                Rectangle {
-                    border-radius: Theme.r-lg;
-                    border-width: 1px;
-                    border-color: Theme.glass-border;
-                    background: Theme.glass;
-                    VerticalLayout {
-                        padding: 4px;
-                        for o in AppState.e2ee-others: Rectangle {
-                            height: 34px;
-                            border-radius: Theme.r-sm;
-                            background: ota.has-hover ? Theme.hover : transparent;
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 10px;
-                                Text { text: o.what; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                Text { text: o.who; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
-                            }
-                            ota := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { AppState.account-action("show-check", o.account); }
-                            }
-                        }
+                if root.confirm-out: Button { text: "Keep"; kind: "ghost"; clicked => { root.confirm-out = false; } }
+                if root.confirm-out: Button {
+                    text: "Sign out";
+                    kind: "danger";
+                    clicked => {
+                        root.confirm-out = false;
+                        AppState.account-action("sign-out", "");
                     }
-                }
-            }
-
-            if step == "idle": VerticalLayout {
-                spacing: 10px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    if !AppState.e2ee-verified: Button { text: "Verify this session…"; clicked => { AppState.account-action("show-verify", ""); } }
-                    if AppState.e2ee-verified && !AppState.e2ee-recovery: Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
-                    if AppState.e2ee-recovery: Button { text: "New recovery key"; kind: "secondary"; clicked => { AppState.account-action("new-recovery", ""); } }
-                }
-                HorizontalLayout {
-                    Label { text: "WHERE YOU'RE SIGNED IN"; horizontal-stretch: 1; vertical-alignment: center; }
-                    Button {
-                        text: AppState.sessions-loading ? "Loading…" : root.sessions ? "Hide" : "Show";
-                        kind: "ghost";
-                        height: 28px;
-                        clicked => {
-                            root.sessions = !root.sessions;
-                            if (root.sessions) {
-                                AppState.account-action("sessions", "");
-                            }
-                        }
-                    }
-                }
-                if root.sessions && AppState.sessions-error != "": Line { text: AppState.sessions-error; color: Theme.danger; }
-                if root.sessions && AppState.sessions.length > 0: Rectangle {
-                    height: min(230px, sl.preferred-height);
-                    ss := SoftScroll {
-                        content-height: sl.preferred-height;
-                        sl := VerticalLayout {
-                            width: ss.width;
-                            alignment: start;
-                            spacing: 2px;
-                            for x in AppState.sessions: HorizontalLayout {
-                                height: 46px;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-                                    Text { text: x.name; color: Theme.text; font-size: Theme.fs-sm; font-weight: 650; overflow: elide; min-width: 0px; }
-                                    Text { text: x.under; color: Theme.text-faint; font-size: Theme.fs-xs; overflow: elide; min-width: 0px; }
-                                }
-                                Chip {
-                                    y: (parent.height - self.height) / 2;
-                                    text: x.verified ? "Verified" : "Not verified";
-                                    tone: x.verified ? Theme.success : Theme.warning;
-                                }
-                                if !x.this: Button {
-                                    y: (parent.height - self.height) / 2;
-                                    height: 28px;
-                                    text: "Sign out…";
-                                    kind: "ghost";
-                                    enabled: !AppState.sessions-loading;
-                                    clicked => { AppState.account-action("end-session", x.id); }
-                                }
-                            }
-                        }
-                    }
-                }
-                Label { text: "ROOM KEYS (FILE)"; }
-                Line {
-                    text: "A file with the keys of your encrypted rooms, locked with a passphrase. Element and other clients can import it too.";
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    SecretField {
-                        horizontal-stretch: 1;
-                        placeholder: "Passphrase for the file";
-                        text <=> root.passphrase;
-                    }
-                    Button { text: "Export…"; kind: "secondary"; height: 34px; enabled: root.passphrase != ""; clicked => { AppState.account-action("export-keys", root.passphrase); } }
-                    Button { text: "Import…"; kind: "secondary"; height: 34px; enabled: root.passphrase != ""; clicked => { AppState.account-action("import-keys", root.passphrase); } }
-                }
-            }
-        }
-
-        // ---------------- the site itself ----------------
-        if a.own-page && !a.off: VerticalLayout {
-            spacing: 10px;
-            Label { text: "THE SITE ITSELF"; }
-            Line { text: "What Zeux doesn't do for you (friend requests, invites, settings, a captcha), you do on \{a.server}: it opens in a window, signed in as this account. If the site wanted something before you can write again, close the window once it's done."; }
-            HorizontalLayout {
-                alignment: start;
-                Button { text: "Open \{a.server}"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("own-page", ""); } }
-            }
-        }
-
-        // ---------------- Mumble: the certificate ----------------
-        if a.protocol == "mumble": VerticalLayout {
-            spacing: 10px;
-            Label { text: "YOUR PICTURE"; }
-            Line { text: "The others see it on every server of this identity, when the server allows pictures."; }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
-                if AppState.picture-accounts-here > 1 && AppState.picture-accounts-here < AppState.picture-accounts: Button { text: "For this profile…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-here", ""); } }
-                if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
-                if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
-            }
-            Label { text: "SERVERS"; }
-            HorizontalLayout {
-                spacing: 8px;
-                Line { text: "Every server you add to this identity is you, with this name and certificate. Right-click a server to disconnect or remove it."; horizontal-stretch: 1; }
-                Button { text: "Add a server…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("add-server", ""); } }
-            }
-            Label { text: "CERTIFICATE"; }
-            Line { text: "On Mumble the certificate is who you are: keep a copy, or bring the one from your Mumble client (.p12, Mumble's Certificate Wizard → Export). Importing reconnects with it."; }
-            HorizontalLayout {
-                spacing: 8px;
-                SecretField {
-                    horizontal-stretch: 1;
-                    placeholder: "Password of the .p12 (if it has one)";
-                    text <=> root.cert-password;
-                }
-                Button { text: "Export…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("export-cert", root.cert-password); } }
-                Button { text: "Import…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("import-cert", root.cert-password); } }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: end;
-            // not while a verification or a new key is waiting on an answer
-            if !root.confirm-out && (step == "idle" || step == "done" || step == "error"): Button {
-                text: "Sign out";
-                kind: "ghost";
-                clicked => { root.confirm-out = true; }
-            }
-            if root.confirm-out: Text {
-                text: a.protocol == "matrix" ? "Sign out and delete this session's keys from this computer?" : "Remove this account and its certificate from this computer?";
-                color: Theme.text-muted;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                wrap: word-wrap;
-            }
-            if root.confirm-out: Button { text: "Keep"; kind: "ghost"; clicked => { root.confirm-out = false; } }
-            if root.confirm-out: Button {
-                text: "Sign out";
-                kind: "danger";
-                clicked => {
-                    root.confirm-out = false;
-                    AppState.account-action("sign-out", "");
                 }
             }
         }
@@ -647,7 +656,7 @@ export component NewChatDialog inherits Glass {
             }
         }
         if AppState.found-for != "": Rectangle {
-            height: min(360px, max(48px, found.preferred-height));
+            height: min(max(120px, Theme.dialog-h - 220px), 360px, max(48px, found.preferred-height));
             sc := SoftScroll {
                 content-height: found.preferred-height;
                 found := VerticalLayout {
@@ -709,7 +718,7 @@ export component PromptDialog inherits Glass {
     hole-key: "prompt";
     covers-app: true;
     width: min(400px, Theme.win-w - 16px);
-    height: pl.preferred-height;
+    height: min(pl.preferred-height, Theme.dialog-h);
     init => {
         if (AppState.prompt-confirm) {
             yes.focus();
@@ -727,49 +736,53 @@ export component PromptDialog inherits Glass {
             return reject;
         }
     }
-    pl := VerticalLayout {
-        padding: 20px;
-        spacing: 12px;
-        HorizontalLayout {
-            Text {
-                text: AppState.prompt-title;
-                color: Theme.text;
-                font-size: Theme.fs-lg;
-                font-weight: 750;
-                horizontal-stretch: 1;
+    DialogScroll {
+        content-height: pl.preferred-height;
+        pl := VerticalLayout {
+            width: root.width;
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text {
+                    text: AppState.prompt-title;
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 750;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                IconButton {
+                    icon: Icons.x;
+                    clicked => { AppState.show-prompt = false; }
+                }
+            }
+            if AppState.prompt-body != "": Text {
+                text: AppState.prompt-body;
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+                max-height: 240px;
                 overflow: elide;
             }
-            IconButton {
-                icon: Icons.x;
-                clicked => { AppState.show-prompt = false; }
+            if !AppState.prompt-confirm: f := SecretField {
+                init => {
+                    self.focus();
+                    self.select-all();
+                }
+                secret: AppState.prompt-secret;
+                placeholder: AppState.prompt-placeholder;
+                text <=> AppState.prompt-text;
+                accepted => { AppState.prompt-done(AppState.prompt-text); }
             }
-        }
-        if AppState.prompt-body != "": Text {
-            text: AppState.prompt-body;
-            color: Theme.text-muted;
-            font-size: Theme.fs-sm;
-            wrap: word-wrap;
-            max-height: 240px;
-            overflow: elide;
-        }
-        if !AppState.prompt-confirm: f := SecretField {
-            init => {
-                self.focus();
-                self.select-all();
-            }
-            secret: AppState.prompt-secret;
-            placeholder: AppState.prompt-placeholder;
-            text <=> AppState.prompt-text;
-            accepted => { AppState.prompt-done(AppState.prompt-text); }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: end;
-            Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-prompt = false; } }
-            Button {
-                text: AppState.prompt-action;
-                kind: AppState.prompt-danger ? "danger" : "primary";
-                clicked => { AppState.prompt-done(AppState.prompt-text); }
+            FlexboxLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-prompt = false; } }
+                Button {
+                    text: AppState.prompt-action;
+                    kind: AppState.prompt-danger ? "danger" : "primary";
+                    clicked => { AppState.prompt-done(AppState.prompt-text); }
+                }
             }
         }
     }
@@ -1069,7 +1082,7 @@ export component ChecksDialog inherits Glass {
             }
         }
         Rectangle {
-            height: min(list.preferred-height, Theme.win-h - 130px);
+            height: min(list.preferred-height, max(80px, Theme.dialog-h - 114px));
             scroll := SoftScroll {
                 content-height: list.preferred-height;
                 list := VerticalLayout {
@@ -1110,7 +1123,7 @@ export component ChecksDialog inherits Glass {
                                 text: c.text;
                                 color: c.step == "done" ? Theme.success : c.step == "error" || c.differ ? Theme.danger : Theme.text;
                             }
-                            HorizontalLayout {
+                            FlexboxLayout {
                                 spacing: 8px;
                                 alignment: end;
                                 if c.step == "incoming": Button { text: "Decline"; kind: "ghost"; clicked => { AppState.account-action("cancel", c.check); } }

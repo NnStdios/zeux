@@ -1781,6 +1781,9 @@ export global AppState {
     callback copy-messages() -> bool;
     callback let-go-messages();
     in-out property <int> field-tick;
+    // a one-line field got the keyboard (counted), and where it is in the window (DialogScroll)
+    in-out property <int> line-tick;
+    in-out property <length> line-y;
     in-out property <int> field-seen;
     in-out property <int> press-tick;
     in-out property <bool> text-kept;

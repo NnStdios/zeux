@@ -1343,6 +1343,10 @@ export component LineInput inherits Rectangle {
         if (CaretFx.window-active) {
             root.held = root.has-focus;
         }
+        if (root.has-focus) {
+            AppState.line-y = root.absolute-position.y;
+            AppState.line-tick += 1;
+        }
         if (root.has-focus && root.vim) {
             AppState.vim-field-reset();
             root.vim-mode = "insert";
@@ -2607,6 +2611,33 @@ export component SoftScroll inherits Rectangle {
             @children
         }
     }
+}
+
+// What is in a dialog, scrolled where the window has no room for all of it (a phone, with its
+// keyboard up): the field that is typed in stays in sight. The dialog is as high as
+// `min(…preferred-height, Theme.dialog-h)`.
+export component DialogScroll inherits SoftScroll {
+    // where that field is in the content
+    property <length> at;
+    property <bool> typing;
+    function show() {
+        if (root.typing) {
+            let low = min(0px, root.height - root.content-height);
+            if (root.at + 48px > root.height - root.content-y) {
+                root.content-y = max(low, root.height - root.at - 48px);
+            } else if (root.at - 30px < -root.content-y) {
+                root.content-y = min(0px, 30px - root.at);
+            }
+        }
+    }
+    property <int> tick: AppState.line-tick;
+    changed tick => {
+        let y = AppState.line-y - root.absolute-position.y - root.content-y;
+        root.typing = y >= 0px && y < root.content-height;
+        root.at = y;
+        root.show();
+    }
+    changed height => { root.show(); }
 }
 
 // One line of a picker's list.

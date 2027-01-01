@@ -1596,11 +1596,13 @@ impl Account {
     async fn note_e2ee(&mut self) {
         let st = e2ee::status(&self.client).await;
         let device = self.client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        self.note = format!(
-            "E2EE · device {device} · {} · {}",
-            if st.verified { "verified" } else { "not verified" },
-            if st.recovery { "recovery on" } else { "no recovery key" }
-        );
+        // (one that isn't verified can't tell whether the account has a recovery key)
+        let how = match (st.verified, st.recovery) {
+            (true, true) => "verified · recovery on",
+            (true, false) => "verified · no recovery key",
+            (false, _) => "not verified",
+        };
+        self.note = format!("E2EE · device {device} · {how}");
         self.announce();
     }
 

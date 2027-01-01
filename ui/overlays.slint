@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile, UserConnection } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, Spinner, LineInput } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, DialogScroll, Spinner, LineInput } from "components.slint";
 import { SecretField } from "account.slint";
 
 // The quick switcher's field, its rows and its keys: in a dialog in the middle of the window
@@ -170,7 +170,7 @@ export component AddAccountModal inherits Glass {
     hole-key: "add-account";
     covers-app: true;
     width: min(560px, Theme.win-w - 16px);
-    height: ml.preferred-height;
+    height: min(ml.preferred-height, Theme.dialog-h);
     property <string> p: AppState.add-account-protocol;
     property <string> handle;
     property <string> server;
@@ -207,382 +207,388 @@ export component AddAccountModal inherits Glass {
             AppState.login-filled = { on: false, user: "", password: "", key: "" };
         }
     }
-    ml := VerticalLayout {
-        padding: 22px;
-        spacing: 16px;
-        HorizontalLayout {
-            Text {
-                text: root.server-step ? "Add a Mumble server" : "Add account";
-                color: Theme.text;
-                font-size: Theme.fs-xl;
-                font-weight: 750;
-                horizontal-stretch: 1;
-            }
-            IconButton {
-                icon: Icons.x;
-                clicked => {
-                    AppState.cancel-login();
-                    AppState.show-add-account = false;
+    DialogScroll {
+        content-height: ml.preferred-height;
+        ml := VerticalLayout {
+            width: root.width;
+            padding: Theme.phone ? 14px : 22px;
+            spacing: Theme.phone ? 12px : 16px;
+            HorizontalLayout {
+                Text {
+                    text: root.server-step ? "Add a Mumble server" : "Add account";
+                    color: Theme.text;
+                    font-size: Theme.fs-xl;
+                    font-weight: 750;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: Icons.x;
+                    clicked => {
+                        AppState.cancel-login();
+                        AppState.show-add-account = false;
+                    }
                 }
             }
-        }
-        // four in a row at most: the names have to fit
-        tiles := Rectangle {
-            property <int> across: min(Theme.phone ? 3 : 4, max(1, AppState.login-platforms.length));
-            property <length> tile: (self.width - (self.across - 1) * 10px) / self.across;
-            height: ceil(AppState.login-platforms.length / self.across) * 84px - 10px;
-            for pr[i] in AppState.login-platforms: Rectangle {
-                x: mod(i, tiles.across) * (tiles.tile + 10px);
-                y: floor(i / tiles.across) * 84px;
-                width: tiles.tile;
-                height: 74px;
-                border-radius: Theme.r-md;
-                background: root.p == pr ? Theme.proto(pr).with-alpha(0.16) : (pta.has-hover ? Theme.hover-strong : Theme.hover);
-                border-width: root.p == pr ? 2px : 1px;
-                border-color: root.p == pr ? Theme.proto(pr) : Theme.glass-border;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    HorizontalLayout {
+            // four in a row at most: the names have to fit
+            tiles := Rectangle {
+                property <int> across: min(Theme.phone ? 3 : 4, max(1, AppState.login-platforms.length));
+                property <length> tile: (self.width - (self.across - 1) * 10px) / self.across;
+                property <length> tall: Theme.phone ? 60px : 74px;
+                height: ceil(AppState.login-platforms.length / self.across) * (self.tall + 10px) - 10px;
+                for pr[i] in AppState.login-platforms: Rectangle {
+                    x: mod(i, tiles.across) * (tiles.tile + 10px);
+                    y: floor(i / tiles.across) * (tiles.tall + 10px);
+                    width: tiles.tile;
+                    height: tiles.tall;
+                    border-radius: Theme.r-md;
+                    background: root.p == pr ? Theme.proto(pr).with-alpha(0.16) : (pta.has-hover ? Theme.hover-strong : Theme.hover);
+                    border-width: root.p == pr ? 2px : 1px;
+                    border-color: root.p == pr ? Theme.proto(pr) : Theme.glass-border;
+                    VerticalLayout {
                         alignment: center;
-                        Image {
-                            source: Icons.proto(pr);
-                            width: 24px;
-                            height: 24px;
-                            colorize: Theme.proto(pr);
+                        spacing: Theme.phone ? 3px : 6px;
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Image {
+                                source: Icons.proto(pr);
+                                width: 24px;
+                                height: 24px;
+                                colorize: Theme.proto(pr);
+                            }
+                        }
+                        Text {
+                            text: Theme.proto-name(pr);
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            font-weight: 650;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        enabled: AppState.login-step == "";
+                        clicked => { AppState.add-account-protocol = pr; }
+                    }
+                }
+            }
+            if root.p == "matrix": VerticalLayout {
+                spacing: 12px;
+                Field {
+                    label: "Username";
+                    placeholder: "name, or @name:server";
+                    text <=> root.handle;
+                    edited(t) => {
+                        // @name:server fills in the homeserver (unless the user typed their own)
+                        if (root.server == "" || root.server == root.auto-server) {
+                            root.auto-server = AppState.login-server-of(t);
+                            root.server = root.auto-server;
+                        }
+                    }
+                }
+                Field {
+                    label: "Homeserver";
+                    placeholder: root.handle == "" ? "matrix.org, or filled in from @name:server" : "matrix.org";
+                    text <=> root.server;
+                }
+                if AppState.login-preview(root.handle, root.server) != "": Text {
+                    text: "Signs in as " + AppState.login-preview(root.handle, root.server);
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Password"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                    SecretField { placeholder: "Password"; text <=> root.password; accepted => { AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra); } }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Recovery key (optional)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                    SecretField { placeholder: "Opens your encrypted history right away"; mono: true; text <=> root.extra; }
+                }
+                Text {
+                    text: "Without the recovery key, Zeux asks next how to verify this session: with the key, or with emoji on another one.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+            }
+            if root.server-step: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "As " + AppState.add-server-name;
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-sm;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "New identity instead";
+                        kind: "ghost";
+                        height: 28px;
+                        clicked => {
+                            AppState.add-server-for = "";
+                            AppState.login-error = "";
+                        }
+                    }
+                }
+                Field {
+                    label: "Server";
+                    placeholder: "voice.example.net:64738";
+                    text <=> root.server;
+                    accepted => { AppState.add-mumble-server(root.server, root.password); }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Server password (if it has one)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                    SecretField { placeholder: "Usually empty"; text <=> root.password; accepted => { AppState.add-mumble-server(root.server, root.password); } }
+                }
+                if AppState.mumble-favourites.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Saved in your Mumble"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                    Rectangle {
+                        height: min(AppState.mumble-favourites.length, 5) * 32px + 8px;
+                        border-radius: Theme.r-sm;
+                        background: Theme.hover;
+                        clip: true;
+                        ListView {
+                            x: 4px;
+                            y: 4px;
+                            width: parent.width - 8px;
+                            height: parent.height - 8px;
+                            for fav in AppState.mumble-favourites: Rectangle {
+                                property <bool> picked: root.server == fav.address;
+                                height: 32px;
+                                border-radius: Theme.r-sm - 2px;
+                                background: self.picked ? Theme.proto("mumble").with-alpha(0.16) : fta.has-hover ? Theme.hover : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    Text { text: fav.name; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                    Text { text: fav.address; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
+                                }
+                                fta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.server = fav.address;
+                                        root.password = fav.password;
+                                    }
+                                    double-clicked => { AppState.add-mumble-server(fav.address, fav.password); }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: "Zeux connects to it now, and later whenever you open it (or at start, if it was connected when you closed Zeux). Right-click it to disconnect. A server lets each name in once: connecting with a name another app of yours is using there signs that one out.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+            }
+            if root.p == "mumble" && !root.server-step: VerticalLayout {
+                spacing: 12px;
+                Field { label: "Username"; placeholder: "trowe"; text <=> root.handle; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: "New certificate";
+                        kind: root.extra == "" ? "secondary" : "ghost";
+                        height: 30px;
+                        clicked => { root.extra = ""; }
+                    }
+                    // (Android's picker answers later: there it's in the account's dialog)
+                    if !AppState.android: Button {
+                        text: "Import .p12 / .pem…";
+                        kind: root.extra != "" ? "secondary" : "ghost";
+                        height: 30px;
+                        clicked => {
+                            let f = AppState.pick-file(false, "");
+                            if (f != "") { root.extra = f; }
                         }
                     }
                     Text {
-                        text: Theme.proto-name(pr);
-                        color: Theme.text;
-                        font-size: Theme.fs-sm;
-                        font-weight: 650;
-                        horizontal-alignment: center;
+                        text: root.extra == "" ? "Zeux makes one for you" : root.extra;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
                         overflow: elide;
+                        horizontal-stretch: 1;
                     }
                 }
-                pta := TouchArea {
-                    mouse-cursor: pointer;
-                    enabled: AppState.login-step == "";
-                    clicked => { AppState.add-account-protocol = pr; }
-                }
-            }
-        }
-        if root.p == "matrix": VerticalLayout {
-            spacing: 12px;
-            Field {
-                label: "Username";
-                placeholder: "name, or @name:server";
-                text <=> root.handle;
-                edited(t) => {
-                    // @name:server fills in the homeserver (unless the user typed their own)
-                    if (root.server == "" || root.server == root.auto-server) {
-                        root.auto-server = AppState.login-server-of(t);
-                        root.server = root.auto-server;
-                    }
-                }
-            }
-            Field {
-                label: "Homeserver";
-                placeholder: root.handle == "" ? "matrix.org, or filled in from @name:server" : "matrix.org";
-                text <=> root.server;
-            }
-            if AppState.login-preview(root.handle, root.server) != "": Text {
-                text: "Signs in as " + AppState.login-preview(root.handle, root.server);
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-            }
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: "Password"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
-                SecretField { placeholder: "Password"; text <=> root.password; accepted => { AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra); } }
-            }
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: "Recovery key (optional)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
-                SecretField { placeholder: "Lets this session read your encrypted history right away"; mono: true; text <=> root.extra; }
-            }
-            Text {
-                text: "Password login. Encryption is set up next: a recovery key for a new account, or verifying this session (recovery key or emoji on another session).";
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                wrap: word-wrap;
-            }
-        }
-        if root.server-step: VerticalLayout {
-            spacing: 12px;
-            HorizontalLayout {
-                spacing: 8px;
                 Text {
-                    text: "As " + AppState.add-server-name;
-                    color: Theme.text-muted;
-                    font-size: Theme.fs-sm;
-                    font-weight: 650;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
+                    text: "Your Mumble identity: a name and its certificate. Nothing connects yet: you add servers to it next, and it's you on each of them.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
                 }
-                Button {
-                    text: "New identity instead";
-                    kind: "ghost";
-                    height: 28px;
-                    clicked => {
-                        AppState.add-server-for = "";
-                        AppState.login-error = "";
+            }
+            if root.from-plugin: VerticalLayout {
+                spacing: 12px;
+                if AppState.login-methods.length > 1: FlexboxLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for m[mi] in AppState.login-methods: Button {
+                        text: m;
+                        kind: AppState.login-method == mi ? "secondary" : "ghost";
+                        height: 30px;
+                        enabled: AppState.login-step == "";
+                        clicked => { AppState.pick-login-method(root.p, mi); }
                     }
                 }
+                if AppState.login-step == "": VerticalLayout {
+                    spacing: 12px;
+                    for f in AppState.login-fields: VerticalLayout {
+                        spacing: 6px;
+                        Text { text: f.label; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                        SecretField {
+                            secret: f.secret;
+                            placeholder: f.placeholder;
+                            text: f.value;
+                            changed text => { f.value = self.text; }
+                            accepted => { AppState.connect-platform(root.p); }
+                        }
+                    }
+                }
+                if AppState.login-step == "qr": HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 152px;
+                        height: 152px;
+                        border-radius: Theme.r-md;
+                        background: #ffffff;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: AppState.login-qr;
+                            image-rendering: pixelated;
+                        }
+                    }
+                }
+                if AppState.login-step == "code": HorizontalLayout {
+                    spacing: 12px;
+                    alignment: center;
+                    Text {
+                        text: AppState.login-code;
+                        color: Theme.text;
+                        font-family: Theme.mono-family;
+                        font-size: 26px;
+                        font-weight: 700;
+                        letter-spacing: 2px;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Copy";
+                            kind: "ghost";
+                            height: 30px;
+                            clicked => { AppState.copy-text(AppState.login-code); }
+                        }
+                    }
+                }
+                if AppState.login-step-text != "": Text {
+                    min-width: 0px;
+                    text: AppState.login-step-text;
+                    color: Theme.text;
+                    font-weight: 650;
+                    wrap: word-wrap;
+                }
+                if AppState.login-note != "": Text {
+                    min-width: 0px;
+                    text: AppState.login-note;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
             }
-            Field {
-                label: "Server";
-                placeholder: "voice.example.net:64738";
-                text <=> root.server;
-                accepted => { AppState.add-mumble-server(root.server, root.password); }
-            }
-            VerticalLayout {
+            // (a new Mumble identity has no password)
+            if AppState.login-fill != "" && AppState.login-fits && AppState.login-step == "" && (root.p != "mumble" || root.server-step): VerticalLayout {
                 spacing: 6px;
-                Text { text: "Server password (if it has one)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
-                SecretField { placeholder: "Usually empty"; text <=> root.password; accepted => { AppState.add-mumble-server(root.server, root.password); } }
-            }
-            if AppState.mumble-favourites.length > 0: VerticalLayout {
-                spacing: 6px;
-                Text { text: "Saved in your Mumble"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
-                Rectangle {
-                    height: min(AppState.mumble-favourites.length, 5) * 32px + 8px;
-                    border-radius: Theme.r-sm;
-                    background: Theme.hover;
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: AppState.login-fill-busy ? "Waiting for " + AppState.login-fill + "…" : "Fill from " + AppState.login-fill;
+                        kind: "secondary";
+                        height: 30px;
+                        enabled: !AppState.login-fill-busy && !AppState.login-busy;
+                        clicked => { AppState.login-fill-ask(root.p, root.server, root.handle); }
+                    }
+                }
+                if AppState.login-fill-note != "": Text {
+                    min-width: 0px;
+                    text: AppState.login-fill-note;
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+                if AppState.login-found.length > 0: Rectangle {
+                    height: min(AppState.login-found.length, 4) * 34px + 8px;
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                    background: Theme.glass;
                     clip: true;
                     ListView {
                         x: 4px;
                         y: 4px;
                         width: parent.width - 8px;
                         height: parent.height - 8px;
-                        for fav in AppState.mumble-favourites: Rectangle {
-                            property <bool> picked: root.server == fav.address;
-                            height: 32px;
-                            border-radius: Theme.r-sm - 2px;
-                            background: self.picked ? Theme.proto("mumble").with-alpha(0.16) : fta.has-hover ? Theme.hover : transparent;
+                        for l in AppState.login-found: Rectangle {
+                            height: 34px;
+                            border-radius: Theme.r-sm;
+                            background: lta.has-hover ? Theme.hover : transparent;
                             HorizontalLayout {
                                 padding-left: 8px;
                                 padding-right: 8px;
                                 spacing: 10px;
-                                Text { text: fav.name; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                Text { text: fav.address; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
+                                Text { text: l.user == "" ? "(no user name)" : l.user; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
+                                Text { text: l.name; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; min-width: 0px; max-width: parent.width * 0.6; }
                             }
-                            fta := TouchArea {
+                            lta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => {
-                                    root.server = fav.address;
-                                    root.password = fav.password;
-                                }
-                                double-clicked => { AppState.add-mumble-server(fav.address, fav.password); }
+                                clicked => { AppState.login-fill-pick(l.at); }
                             }
                         }
                     }
                 }
             }
-            Text {
-                text: "Zeux connects to it now, and later whenever you open it (or at start, if it was connected when you closed Zeux). Right-click it to disconnect. A server lets each name in once: connecting with a name another app of yours is using there signs that one out.";
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                wrap: word-wrap;
-            }
-        }
-        if root.p == "mumble" && !root.server-step: VerticalLayout {
-            spacing: 12px;
-            Field { label: "Username"; placeholder: "trowe"; text <=> root.handle; }
-            HorizontalLayout {
-                spacing: 8px;
-                Button {
-                    text: "New certificate";
-                    kind: root.extra == "" ? "secondary" : "ghost";
-                    height: 30px;
-                    clicked => { root.extra = ""; }
-                }
-                // (Android's picker answers later: there it's in the account's dialog)
-                if !AppState.android: Button {
-                    text: "Import .p12 / .pem…";
-                    kind: root.extra != "" ? "secondary" : "ghost";
-                    height: 30px;
-                    clicked => {
-                        let f = AppState.pick-file(false, "");
-                        if (f != "") { root.extra = f; }
-                    }
-                }
-                Text {
-                    text: root.extra == "" ? "Zeux makes one for you" : root.extra;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-            }
-            Text {
-                text: "Your Mumble identity: a name and its certificate. Nothing connects yet: you add servers to it next, and it's you on each of them.";
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                wrap: word-wrap;
-            }
-        }
-        if root.from-plugin: VerticalLayout {
-            spacing: 12px;
-            if AppState.login-methods.length > 1: HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                for m[mi] in AppState.login-methods: Button {
-                    text: m;
-                    kind: AppState.login-method == mi ? "secondary" : "ghost";
-                    height: 30px;
-                    enabled: AppState.login-step == "";
-                    clicked => { AppState.pick-login-method(root.p, mi); }
-                }
-            }
-            if AppState.login-step == "": VerticalLayout {
-                spacing: 12px;
-                for f in AppState.login-fields: VerticalLayout {
-                    spacing: 6px;
-                    Text { text: f.label; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
-                    SecretField {
-                        secret: f.secret;
-                        placeholder: f.placeholder;
-                        text: f.value;
-                        changed text => { f.value = self.text; }
-                        accepted => { AppState.connect-platform(root.p); }
-                    }
-                }
-            }
-            if AppState.login-step == "qr": HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 152px;
-                    height: 152px;
-                    border-radius: Theme.r-md;
-                    background: #ffffff;
-                    Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: AppState.login-qr;
-                        image-rendering: pixelated;
-                    }
-                }
-            }
-            if AppState.login-step == "code": HorizontalLayout {
-                spacing: 12px;
-                alignment: center;
-                Text {
-                    text: AppState.login-code;
-                    color: Theme.text;
-                    font-family: Theme.mono-family;
-                    font-size: 26px;
-                    font-weight: 700;
-                    letter-spacing: 2px;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Button {
-                        text: "Copy";
-                        kind: "ghost";
-                        height: 30px;
-                        clicked => { AppState.copy-text(AppState.login-code); }
-                    }
-                }
-            }
-            if AppState.login-step-text != "": Text {
-                min-width: 0px;
-                text: AppState.login-step-text;
-                color: Theme.text;
-                font-weight: 650;
-                wrap: word-wrap;
-            }
-            if AppState.login-note != "": Text {
-                min-width: 0px;
-                text: AppState.login-note;
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                wrap: word-wrap;
-            }
-        }
-        // (a new Mumble identity has no password)
-        if AppState.login-fill != "" && AppState.login-fits && AppState.login-step == "" && (root.p != "mumble" || root.server-step): VerticalLayout {
-            spacing: 6px;
-            HorizontalLayout {
-                alignment: start;
-                Button {
-                    text: AppState.login-fill-busy ? "Waiting for " + AppState.login-fill + "…" : "Fill from " + AppState.login-fill;
-                    kind: "secondary";
-                    height: 30px;
-                    enabled: !AppState.login-fill-busy && !AppState.login-busy;
-                    clicked => { AppState.login-fill-ask(root.p, root.server, root.handle); }
-                }
-            }
-            if AppState.login-fill-note != "": Text {
-                min-width: 0px;
-                text: AppState.login-fill-note;
-                color: Theme.text;
+            if AppState.login-error != "": Text {
+                text: AppState.login-error;
+                color: Theme.danger;
                 font-size: Theme.fs-sm;
                 wrap: word-wrap;
             }
-            if AppState.login-found.length > 0: Rectangle {
-                height: min(AppState.login-found.length, 4) * 34px + 8px;
-                border-radius: Theme.r-lg;
-                border-width: 1px;
-                border-color: Theme.glass-border;
-                background: Theme.glass;
-                clip: true;
-                ListView {
-                    x: 4px;
-                    y: 4px;
-                    width: parent.width - 8px;
-                    height: parent.height - 8px;
-                    for l in AppState.login-found: Rectangle {
-                        height: 34px;
-                        border-radius: Theme.r-sm;
-                        background: lta.has-hover ? Theme.hover : transparent;
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 10px;
-                            Text { text: l.user; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                            Text { text: l.name; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
-                        }
-                        lta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { AppState.login-fill-pick(l.at); }
-                        }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                Button {
+                    text: "Cancel";
+                    kind: "ghost";
+                    clicked => {
+                        AppState.cancel-login();
+                        AppState.show-add-account = false;
                     }
                 }
-            }
-        }
-        if AppState.login-error != "": Text {
-            text: AppState.login-error;
-            color: Theme.danger;
-            font-size: Theme.fs-sm;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: end;
-            Button {
-                text: "Cancel";
-                kind: "ghost";
-                clicked => {
-                    AppState.cancel-login();
-                    AppState.show-add-account = false;
-                }
-            }
-            Button {
-                text: root.from-plugin && (AppState.login-step == "qr" || AppState.login-step == "scanned") ? "Waiting for your phone…" : root.from-plugin && AppState.login-step == "code" ? "Waiting for the code…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
-                enabled: !AppState.login-busy;
-                clicked => {
-                    if (root.server-step) {
-                        AppState.add-mumble-server(root.server, root.password);
-                    } else if (root.from-plugin) {
-                        AppState.connect-platform(root.p);
-                    } else {
-                        AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra);
+                Button {
+                    text: root.from-plugin && (AppState.login-step == "qr" || AppState.login-step == "scanned") ? "Waiting for your phone…" : root.from-plugin && AppState.login-step == "code" ? "Waiting for the code…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
+                    enabled: !AppState.login-busy;
+                    clicked => {
+                        if (root.server-step) {
+                            AppState.add-mumble-server(root.server, root.password);
+                        } else if (root.from-plugin) {
+                            AppState.connect-platform(root.p);
+                        } else {
+                            AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra);
+                        }
                     }
                 }
             }
