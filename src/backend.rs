@@ -5787,6 +5787,17 @@ pub fn shared_here(app: &mut App, ui: &AppWindow, text: &str, files: Vec<String>
     st(ui).set_phone_page(1);
 }
 
+/// The message box's "+": what to send is picked from the phone's pictures first, on a computer
+/// from its files.
+pub fn open_attach(app: &mut App, ui: &AppWindow) {
+    #[cfg(target_os = "android")]
+    if upload_target(app, ui).is_some() {
+        crate::android::gallery::open(ui);
+    }
+    #[cfg(not(target_os = "android"))]
+    attach(app, ui);
+}
+
 /// These files, to send with the next Enter.
 pub fn attach_files(app: &mut App, ui: &AppWindow, files: Vec<String>) {
     let Some((key, pictures_only)) = upload_target(app, ui) else { return };

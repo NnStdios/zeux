@@ -7,6 +7,7 @@
 //! for good the process ends, so the next start is a clean one.
 
 pub mod clip;
+pub mod gallery;
 pub mod window;
 
 use crate::{AppWindow, CaretFx, backend, st, with_app};
@@ -183,6 +184,15 @@ pub fn start(ui: &AppWindow) {
         stay(true);
     }
     limits(ui);
+    s.on_gallery_pick(|i| gallery::pick(&crate::ui(), i.max(0) as usize));
+    s.on_gallery_more(gallery::more);
+    s.on_gallery_send(|| gallery::send(&crate::ui()));
+    s.on_gallery_allow(gallery::page);
+    s.on_gallery_close(|| gallery::close(&crate::ui()));
+    s.on_gallery_files(|| {
+        gallery::close(&crate::ui());
+        with_app(backend::attach);
+    });
     zeux_core::set_opener(open);
     zeux_voice::ask_before_microphone(microphone);
     came();

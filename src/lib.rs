@@ -3781,6 +3781,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_new_chat_from(|i| with_app(|app, ui| backend::new_chat_from(app, ui, i)));
     s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
     s.on_attach(|| with_app(backend::attach));
+    s.on_open_attach(|| with_app(backend::open_attach));
     s.on_remove_pending(|i| with_app(|app, ui| backend::remove_pending(app, ui, i.max(0) as usize)));
     s.on_paste_image(|| with_app(backend::paste_image));
     s.on_load_older(|| with_app(backend::load_older));

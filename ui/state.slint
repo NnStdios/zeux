@@ -199,6 +199,14 @@ export struct CheckRow {
     what: string,
 }
 
+// one of the phone's pictures or videos (Android's gallery)
+export struct GalleryItem {
+    id: string,
+    image: image,
+    long: string,      // how long a video is ("": a picture)
+    pick: int,         // 0: not picked, else the how-manieth
+}
+
 // one side of a verification: an account of this Zeux (`here`), or whoever it's with
 export struct CheckSide {
     here: bool,
@@ -1802,7 +1810,7 @@ export global AppState {
     in-out property <bool> show-user-menu;
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
-        || show-switcher || show-account || show-checks || show-prompt || show-new-chat || show-add-account || show-stream-picker
+        || show-switcher || show-account || show-checks || show-gallery || show-prompt || show-new-chat || show-add-account || show-stream-picker
         || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit || show-keys;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
@@ -2011,6 +2019,8 @@ export global AppState {
     callback copy-link(int);
     // the composer's +: pick files to send (they wait above the box until Enter)
     callback attach();
+    // the message box's "+": the phone's gallery, or (a computer) the file dialog
+    callback open-attach();
     in-out property <[PendingFile]> pending-files;
     callback remove-pending(int);
     // a waiting file, looked at before it's sent (click its tile)
@@ -2467,6 +2477,19 @@ export global AppState {
     in-out property <string> e2ee-text;
     // the other accounts' steps
     in-out property <[CheckRow]> e2ee-others;
+    // Android's gallery over the message box (src/android/gallery.rs): what it may see is
+    // "all", "some" or "none"
+    in-out property <bool> show-gallery;
+    in-out property <string> gallery-access;
+    in-out property <[GalleryItem]> gallery;
+    in-out property <bool> gallery-done;
+    in-out property <int> gallery-picked;
+    callback gallery-pick(int);
+    callback gallery-more();
+    callback gallery-send();
+    callback gallery-files();
+    callback gallery-allow();
+    callback gallery-close();
     // the verifications under way, in a dialog of their own
     in-out property <[CheckCard]> checks;
     in-out property <bool> show-checks;

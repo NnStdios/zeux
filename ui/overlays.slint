@@ -3696,3 +3696,109 @@ export component KeysDialog inherits Glass {
         }
     }
 }
+
+// The phone's pictures and videos, newest first, to pick some to send (Android).
+export component GallerySheet inherits Glass {
+    popup: true;
+    hole-key: "gallery";
+    covers-app: true;
+    width: min(560px, Theme.win-w - 16px);
+    height: gl.preferred-height;
+    gl := VerticalLayout {
+        padding: 10px;
+        spacing: 10px;
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+            padding-left: 6px;
+            Text {
+                text: AppState.gallery-picked == 0 ? "Pictures & videos" : AppState.gallery-picked + " picked";
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if AppState.gallery-access == "some": Button { text: "More…"; kind: "ghost"; clicked => { AppState.gallery-allow(); } }
+            Button { text: "Files…"; kind: "secondary"; clicked => { AppState.gallery-files(); } }
+            if AppState.gallery-picked > 0: Button { text: "Add"; clicked => { AppState.gallery-send(); } }
+        }
+        if AppState.gallery-access == "none": VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text {
+                text: "Zeux may not see this phone's pictures. Allow it to pick them here, or take one from Files.";
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Button { text: "Allow…"; clicked => { AppState.gallery-allow(); } }
+            }
+        }
+        if AppState.gallery-access != "none": Rectangle {
+            height: Theme.free-h * 0.55;
+            border-radius: Theme.r-md;
+            clip: true;
+            scroll := SoftScroll {
+                property <int> across: max(3, floor(self.width / 130px));
+                property <length> cell: (self.width - (self.across - 1) * 3px) / self.across;
+                content-height: ceil(AppState.gallery.length / self.across) * (self.cell + 3px);
+                property <bool> near: -self.content-y > self.content-height - self.height * 2.5 && AppState.gallery.length > 0 && !AppState.gallery-done;
+                changed near => { if (self.near) { AppState.gallery-more(); } }
+                // (still near the end with the next ones here: on to those after)
+                property <length> got: self.content-height;
+                changed got => { if (self.near) { AppState.gallery-more(); } }
+                for g[i] in AppState.gallery: Rectangle {
+                    x: mod(i, scroll.across) * (scroll.cell + 3px);
+                    y: floor(i / scroll.across) * (scroll.cell + 3px);
+                    width: scroll.cell;
+                    height: scroll.cell;
+                    background: Theme.hover;
+                    // (what is out of sight isn't drawn)
+                    visible: self.y + self.height > -scroll.content-y && self.y < -scroll.content-y + scroll.height;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: g.image;
+                        image-fit: cover;
+                    }
+                    if g.long != "": Rectangle {
+                        x: 4px;
+                        y: parent.height - self.height - 4px;
+                        width: lt.preferred-width + 10px;
+                        height: 18px;
+                        border-radius: 9px;
+                        background: #000000a0;
+                        lt := Text { text: g.long; color: #ffffff; font-size: Theme.fs-xs; }
+                    }
+                    Rectangle {
+                        background: g.pick > 0 ? Theme.accent.with-alpha(0.25) : transparent;
+                        border-width: g.pick > 0 ? 3px : 0px;
+                        border-color: Theme.accent;
+                    }
+                    Rectangle {
+                        x: parent.width - self.width - 6px;
+                        y: 6px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: g.pick > 0 ? Theme.accent : #00000060;
+                        border-width: g.pick > 0 ? 0px : 1.5px;
+                        border-color: #ffffffc0;
+                        if g.pick > 0: Text { text: g.pick; color: Theme.accent-fg; font-size: Theme.fs-xs; font-weight: 700; }
+                    }
+                    TouchArea { clicked => { AppState.gallery-pick(i); } }
+                }
+            }
+            if AppState.gallery.length == 0: Text {
+                text: AppState.gallery-done ? "No pictures here" : "Loading…";
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+            }
+        }
+    }
+}

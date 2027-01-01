@@ -4554,7 +4554,7 @@ export component ChatPanel inherits Rectangle {
                             size: 36px;
                             icon-size: 20px;
                             y: parent.height - self.height - 7px;
-                            clicked => { AppState.attach(); }
+                            clicked => { AppState.open-attach(); }
                             right-clicked(x, y) => { AppState.open-ctx-menu("plus", 0, x, y); }
                         }
                         // the text: grows smoothly with its lines (Shift+Enter) up to 40 % of the

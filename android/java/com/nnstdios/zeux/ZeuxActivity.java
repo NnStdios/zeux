@@ -11,6 +11,8 @@ import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -29,10 +31,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.Log;
+import android.util.Size;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsets;
@@ -66,6 +70,8 @@ public class ZeuxActivity extends NativeActivity {
     private static final String ROOM = "room";
     private static final int PICK = 1;
     private static final int ASKED = 2;
+    private static final int GALLERY = 3;
+    private volatile int galleryRun;
 
     static {
         // (NativeActivity loads it too, but only a library loaded here finds the native methods)
@@ -88,6 +94,12 @@ public class ZeuxActivity extends NativeActivity {
 
     /** A user name and password, from the dialog askLogin opened. */
     private static native void signIn(String user, String password);
+
+    /** Some of the phone's pictures and videos ("id, length, small picture", tabs between). */
+    private static native void galleryCame(String[] items, boolean last);
+
+    /** Android's question whether Zeux may see them was answered. */
+    private static native void galleryAnswered();
 
     /** Android's list of apps without battery limits is another now. */
     private static native void limitsChanged();
@@ -185,6 +197,126 @@ public class ZeuxActivity extends NativeActivity {
             }
         }
         in(() -> picked(copies(uris)));
+    }
+
+    private static String[] galleryRights() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return new String[] { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED };
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            return new String[] { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO };
+        }
+        return new String[] { Manifest.permission.READ_EXTERNAL_STORAGE };
+    }
+
+    /** Whether Zeux may see the phone's pictures: "all", "some" (those the user picked), "none". */
+    public String galleryAccess() {
+        String[] rights = galleryRights();
+        if (has(rights[0])) {
+            return "all";
+        }
+        return Build.VERSION.SDK_INT >= 34 && has(rights[2]) ? "some" : "none";
+    }
+
+    public void galleryAllow() {
+        runOnUiThread(() -> requestPermissions(galleryRights(), GALLERY));
+    }
+
+    /** Asks again, or opens Zeux's page in the settings where Android doesn't ask any more. */
+    public boolean galleryPage() {
+        runOnUiThread(() -> {
+            if ("some".equals(galleryAccess()) || shouldShowRequestPermissionRationale(galleryRights()[0])) {
+                requestPermissions(galleryRights(), GALLERY);
+            } else {
+                appPage();
+            }
+        });
+        return true;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == GALLERY) {
+            galleryAnswered();
+        }
+    }
+
+    /** `count` of the phone's pictures and videos from the `from`th on, newest first (galleryCame). */
+    public void gallery(String from, String count) {
+        // (from the start again: what was being listed before stops)
+        int run = from.equals("0") ? ++galleryRun : galleryRun;
+        in(() -> {
+            Uri files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL);
+            String[] columns = { MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE, MediaStore.Files.FileColumns.DURATION };
+            Bundle how = new Bundle();
+            how.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaStore.Files.FileColumns.MEDIA_TYPE + " IN ("
+                + MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE + "," + MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO + ")");
+            how.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[] { MediaStore.Files.FileColumns.DATE_ADDED, MediaStore.Files.FileColumns._ID });
+            how.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+            how.putInt(ContentResolver.QUERY_ARG_LIMIT, Integer.parseInt(count));
+            how.putInt(ContentResolver.QUERY_ARG_OFFSET, Integer.parseInt(from));
+            List<String> out = new ArrayList<>();
+            File dir = new File(getCacheDir(), "gallery");
+            dir.mkdirs();
+            try (Cursor c = getContentResolver().query(files, columns, how, null)) {
+                while (c != null && c.moveToNext()) {
+                    if (run != galleryRun) {
+                        return;
+                    }
+                    boolean video = c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
+                    String id = (video ? "v" : "i") + c.getLong(0);
+                    long s = video ? Math.max(1, c.getLong(2) / 1000) : 0;
+                    String length = !video ? "" : s >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                        : String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+                    out.add(id + "\t" + length + "\t" + small(id, dir));
+                    // (a few at a time: making the small ones takes a while the first time)
+                    if (out.size() == 12) {
+                        galleryCame(out.toArray(new String[0]), false);
+                        out.clear();
+                    }
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "can't list the pictures", e);
+            }
+            galleryCame(out.toArray(new String[0]), true);
+        });
+    }
+
+    private static Uri media(String id) {
+        Uri all = id.startsWith("v") ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        return ContentUris.withAppendedId(all, Long.parseLong(id.substring(1)));
+    }
+
+    /** The file with its small picture, made once; "" if it has none. */
+    private String small(String id, File dir) {
+        File to = new File(dir, id + ".jpg");
+        if (to.length() > 0) {
+            return to.getPath();
+        }
+        try {
+            Bitmap b = getContentResolver().loadThumbnail(media(id), new Size(256, 256), null);
+            try (OutputStream o = new FileOutputStream(to)) {
+                b.compress(Bitmap.CompressFormat.JPEG, 80, o);
+            }
+            b.recycle();
+            return to.getPath();
+        } catch (IOException | RuntimeException e) {
+            to.delete();
+            return "";
+        }
+    }
+
+    /** These of them are what was picked. */
+    public void galleryPick(String ids) {
+        in(() -> {
+            List<Uri> uris = new ArrayList<>();
+            for (String id : ids.split("\n")) {
+                uris.add(media(id));
+            }
+            picked(copies(uris));
+        });
     }
 
     private static void in(Runnable work) {
