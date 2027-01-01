@@ -3,7 +3,7 @@ name = "zeux-core"
 version = "0.1.0"
 edition = "2024"
 description = "Zeux: the protocol-neutral model, the command/event bus and the account files."
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "process", "io-util"] }

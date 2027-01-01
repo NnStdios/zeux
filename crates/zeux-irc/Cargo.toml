@@ -3,7 +3,7 @@ name = "zeux-irc"
 version = "0.1.0"
 edition = "2024"
 description = "Zeux: IRC, as a plugin (a program of its own that Zeux starts)."
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 
 [dependencies]
 zeux-plugin = { path = "../zeux-plugin" }

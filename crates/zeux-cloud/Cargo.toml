@@ -3,7 +3,7 @@ name = "zeux-cloud"
 version = "0.1.0"
 edition = "2024"
 description = "Zeux: what a cloud share link (Nextcloud, OpenCloud, ownCloud) points at, for its card in a chat."
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 
 [dependencies]
 zeux-core = { path = "../zeux-core" }

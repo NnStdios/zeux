@@ -3,7 +3,7 @@ name = "zeux-discord"
 version = "0.1.0"
 edition = "2024"
 description = "Zeux: what Discord's events mean, and what may be written there (without a connection of its own)."
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 
 [dependencies]
 zeux-core = { path = "../zeux-core" }

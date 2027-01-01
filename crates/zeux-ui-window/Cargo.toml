@@ -2,7 +2,7 @@
 name = "zeux-ui-window"
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 publish = false
 description = "The windows of Zeux's interface as Rust, on top of its other shares (zeux-ui-base)"
 build = "../zeux-ui-base/part.rs"

@@ -123,4 +123,4 @@ More for contributors, such as tests, packaging and releases: [docs/DEVELOPMENT.
 
 ## License
 
-MIT or Apache-2.0, whichever you prefer. The Android app comes with [libmpv](https://github.com/jarnedemeulemeester/libmpv-android), which is under the GPL 3 or later, so that download as a whole is too.
+Zeux's own code is in the public domain: [CC0 1.0](LICENSE). What it's built with keeps its own licence, [Slint](https://slint.dev) (also the changed copies in `vendor/`) and [Tachytome](vendor/tachytome) among them. The Android app comes with [libmpv](https://github.com/jarnedemeulemeester/libmpv-android), which is under the GPL 3 or later, so that download as a whole is too.

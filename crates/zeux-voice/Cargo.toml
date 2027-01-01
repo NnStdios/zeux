@@ -3,7 +3,7 @@ name = "zeux-voice"
 version = "0.1.0"
 edition = "2024"
 description = "Zeux: the voice engine (microphone, speakers, Opus, noise suppression, voice detection) and the calls that use it, protocol-neutral."
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 
 [dependencies]
 zeux-core = { path = "../zeux-core" }

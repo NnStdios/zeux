@@ -3,7 +3,7 @@ name = "zeux-web"
 version = "0.1.0"
 edition = "2024"
 description = "Zeux: the hidden browser that platforms without an API of their own share."
-license = "MIT OR Apache-2.0"
+license = "CC0-1.0"
 
 [[bin]]
 name = "zeux-web"
