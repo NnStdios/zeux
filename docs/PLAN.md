@@ -894,6 +894,18 @@ What nn ran into with the builds of round 39.
 - **How it was tried**: on Linux two Zeux (one phone-sized) with a local Matrix server; KeePassXC 2.8 with a database made up for it. Android in the emulator, by touch: signing in, verifying with another session, the player, the keyboard closed by Back, by leaving and by the lock, 60 pictures of different dates, the notification swiped away and a message after it, KeePassDX 4.6.3 as the password manager. Not on a real phone.
 - **Notifications without Stay connected**: wanted, see round 43.
 
+### Round 45 (nn, Jan 1)
+- **Basic editing of a picture before it's sent** (to do): crop, turn, draw on it, cover something up; from the viewer a waiting picture opens in, beside what it can be turned into. A video: cut it (the player's scissors do that for one that came).
+- ~~**KeePassXC asks no name where the Secret Service is on**~~: what it shares there is the answer, or that it has nothing for the server; the name is asked for only by "Look through all entries…", or where no Secret Service is. (Two settings of KeePassXC: browsers' extensions use its Browser Integration, not the Secret Service.)
+- ~~**A waiting picture's tile**~~: in the picture's own shape (64 to 220 px wide) and not cut to a square, which blew a thin one up.
+- ~~**Waiting pictures and videos open in the viewer and the player**~~: zoom, pan, turn, the one before and after, and what the file can be sent as in a panel over it; a bin takes it out. The small dialog is left for other files.
+- ~~**Android: a scrolling finger lit the message under it**~~: on a touch screen only the message whose buttons are open is lit.
+- ~~**Android: a chat read on the PC stayed unread**~~: matrix-sdk counts from the receipts it gets while it runs, and only if it has their message. The account's read marker and receipts are looked at too (`read_elsewhere`).
+- ~~**The rail's order and folders on every device**~~: a copy of the whole rail is kept with each Matrix account (`com.nnstdios.zeux.rail`, servers as hashes, src/rail.rs `Doc`); the newest counts, and the first one is a computer's. Element and Cinny get the spaces' order as before. Without a Matrix account nothing keeps it.
+- ~~**Android: a video stood still, or was black**~~: one filmed upright lies on its side in the file with a note to turn it, and libmpv's Android build has no filter that turns. Zeux turns the picture itself there.
+- ~~**A download shows**~~: a toast as it starts, a ring in the button's place until it's there, and no second one meanwhile. Buttons take a finger a little beside them, and a file's whole card can be tapped.
+- ~~**A video's volume by touch**~~: hold the speaker and drag up or to the right (down, left: quieter), as in Counter-Strike 2's scoreboard; a tap mutes.
+
 ### Round 44 (nn, Jan 1)
 - ~~**`Ctrl+W` "did nothing"**~~: it waited for the key after it, and a second `Ctrl+W` (or holding it) went on to the next part. What can follow is shown from the first press on, `o` first, over the message box; held down it is one press.
 - ~~**Keys for the profile before and after**~~: `Ctrl+Shift+H` / `L` (`J` / `K` with them edit the message before or after). `Ctrl+Shift+P` stays.
