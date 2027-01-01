@@ -23,7 +23,7 @@ Zeux is young and still changes a lot, so expect some rough edges.
 ## Features
 
 - **Everything in one place:** Home gathers mentions, direct messages and favourites from all your accounts.
-- **Profiles:** group accounts however you like (Main, Work...) and switch between them with `Ctrl+Shift+P`. Use as many accounts per platform as you want.
+- **Profiles:** group accounts however you like (Main, Work...) and switch between them with `Ctrl+Shift+H` / `L`. Use as many accounts per platform as you want.
 - **Looks:** 8 built-in themes, and nearly everything can be changed: colours, transparency, blur, corners, shadows, fonts, animations. Themes are plain files that apply as you save them.
 - **Keyboard:** get anywhere without the mouse, with an optional [vim mode](docs/VIM.md) that can read your own vim/nvim mappings.
 - **Voice:** noise suppression, push to talk, a volume for each person, and an overlay that shows who's talking.
@@ -85,7 +85,7 @@ Then start Zeux, choose **Add account → Discord** and sign in on Discord's own
 | `Ctrl+1`, `Ctrl+2`...`9` | Home, then your servers in order |
 | `Alt+↑` / `Alt+↓` | Previous / next channel (with `Shift`, the unread ones) |
 | `Ctrl+Tab` | Back to the last chat |
-| `Ctrl+Shift+P` | Switch profile |
+| `Ctrl+Shift+H` / `L` | The profile before / after (also `Ctrl+Shift+P`) |
 | `Ctrl+Shift+M` / `Ctrl+Shift+D` | Mute / deafen |
 | `Ctrl+H` `J` `K` `L` | Move between the panes |
 | `Ctrl+F` | Search the chat |

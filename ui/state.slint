@@ -1456,8 +1456,8 @@ export global AppState {
 
     // ---- callbacks (implemented in Rust) ----
     callback select-profile(int);
-    // the profile after the open one (Ctrl+Shift+P)
-    callback next-profile();
+    // the profile before (-1) or after (1) the open one (Ctrl+Shift+H / L)
+    callback step-profile(int);
     // how many of `profiles` are yours: named, deleted and filled in Settings (the demo's after
     // them aren't)
     in-out property <int> own-profiles;

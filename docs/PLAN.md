@@ -143,7 +143,7 @@ In the **Home** workspace every item (DM, mention, favourite) has a small protoc
 | `Ctrl+1..9` | Home (1), the rail's servers in order (2–9) |
 | `Alt+↑/↓` | Previous/next channel |
 | `Alt+Shift+↑/↓` | Next unread |
-| `Ctrl+Shift+P` | Switch profile |
+| `Ctrl+Shift+H` / `L` (or `Ctrl+Shift+P`) | The profile before / after |
 | `Ctrl+Shift+M` / `Ctrl+Shift+D` | Mute / deafen |
 | `Ctrl+,` | Settings |
 | `Esc` | Close popup / mark channel as read |

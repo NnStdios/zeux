@@ -3164,7 +3164,7 @@ fn wire_callbacks(win: &AppWindow) {
     let s = st(win);
 
     s.on_select_profile(|i| with_app(|app, ui| select_profile(app, ui, i.max(0) as usize)));
-    s.on_next_profile(|| {
+    s.on_step_profile(|by| {
         with_app(|app, ui| {
             let s = st(ui);
             let n = s.get_profiles().row_count();
@@ -3172,7 +3172,7 @@ fn wire_callbacks(win: &AppWindow) {
                 s.set_show_profile_menu(true);
                 return;
             }
-            select_profile(app, ui, (s.get_active_profile().max(0) as usize + 1) % n);
+            select_profile(app, ui, (s.get_active_profile().max(0) + by).rem_euclid(n as i32) as usize);
             s.set_toast(app.prof().profile.name.clone());
             s.set_toast_tick(s.get_toast_tick() + 1);
         })

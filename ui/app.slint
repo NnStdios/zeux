@@ -409,9 +409,10 @@ export component AppWindow inherits Window {
                 AppState.toggle-deafen();
                 return accept;
             }
-            // Ctrl+Shift+P: the next profile
-            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && !root.modal && (e.text == "p" || e.text == "P")) {
-                AppState.next-profile();
+            // Ctrl+Shift+H / L: the profile before / after; Ctrl+Shift+P the next one too
+            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && !root.modal
+                && (e.text == "p" || e.text == "P" || e.text == "l" || e.text == "L" || e.text == "h" || e.text == "H")) {
+                AppState.step-profile(e.text == "h" || e.text == "H" ? -1 : 1);
                 return accept;
             }
             // Ctrl+1 Home, Ctrl+2…9 the rail's servers in order, from anywhere (typing too)
