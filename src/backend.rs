@@ -112,6 +112,8 @@ struct Net {
     pending: HashMap<(String, String), Vec<PendingUpload>>,
     /// the attachment the player waits for (event id, message index)
     to_play: Option<(String, i32)>,
+    /// The file the player waits for, whole: it couldn't play it while it came.
+    to_play_whole: Option<String>,
     /// profile pictures being fetched whole: by cache path, what then ("view", "copy",
     /// "save") and the name to save it under
     avatar_after: HashMap<String, (&'static str, String)>,
@@ -1704,6 +1706,7 @@ pub fn start(app: &mut App) {
             pics: Pics::default(),
             pending: HashMap::new(),
             to_play: None,
+            to_play_whole: None,
             avatar_after: HashMap::new(),
             viewer_avatar: None,
             voice: None,
@@ -2940,6 +2943,11 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::Saved { text, path, then, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
+                }
+                let waited = |n: &mut Net| n.to_play_whole.take_if(|p| *p == path).is_some();
+                if !path.is_empty() && with_net(waited).unwrap_or(false) {
+                    crate::player::fetched(ui, (then == AfterSave::Play).then_some(path.as_str()));
+                    continue;
                 }
                 if then == AfterSave::Play && path.is_empty() {
                     st(ui).set_media_fetching("".into());
@@ -5455,6 +5463,18 @@ pub fn play_media(app: &mut App, ui: &AppWindow, mi: usize) {
     // its card or picture says it's loading (the player clears it once it has the file)
     st(ui).set_media_fetching(m.id.clone());
     account_cmd(&account, AccountCommand::StreamUrl { room, event: m.id.to_string(), path });
+}
+
+/// Fetches the attachment the player couldn't stream, whole (`player::fetched` has it then).
+/// `false`: its message isn't in the open chat.
+pub fn fetch_playing(id: &str) -> bool {
+    crate::with_app(|app, _| {
+        let Some((account, room)) = open_key(app) else { return false };
+        let Some(path) = cache_path(id).filter(|_| app.messages.iter().any(|m| m.id == id)) else { return false };
+        with_net(|n| n.to_play_whole = Some(path.clone()));
+        account_cmd(&account, AccountCommand::SaveMedia { room, event: id.to_string(), path, then: AfterSave::Play });
+        true
+    })
 }
 
 /// A fetched attachment onto the clipboard: a picture as a picture (it pastes anywhere),

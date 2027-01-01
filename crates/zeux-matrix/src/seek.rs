@@ -74,7 +74,8 @@ impl Item {
         }
     }
     fn path(&self) -> &Path {
-        if self.done.load(Ordering::Acquire) { &self.whole } else { &self.part }
+        // (it has its own name a moment before `done` says so)
+        if self.done.load(Ordering::Acquire) || !self.part.exists() { &self.whole } else { &self.part }
     }
 }
 

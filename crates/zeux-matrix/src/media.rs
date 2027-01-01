@@ -478,6 +478,15 @@ pub async fn save_avatar(client: &Client, url: &str, path: &str) -> Result<(), S
 
 /// Downloads the attachment (decrypted) to `path`.
 pub async fn save(client: &Client, c: &Content, path: &str) -> Result<(), String> {
+    // it's on its way there for the player already
+    let mut waited = false;
+    while COMING.lock().unwrap().iter().any(|p| p.0 == path) {
+        waited = true;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if waited && std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
     let src = source(c).ok_or("nothing to save")?;
     let bytes = client.media().get_media_content(&MediaRequestParameters { source: src, format: MediaFormat::File }, false).await.map_err(|e| e.to_string())?;
     // under its own name only once it's whole (a half-written file in the cache would be

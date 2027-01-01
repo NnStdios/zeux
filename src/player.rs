@@ -380,6 +380,8 @@ struct Player {
     back: Option<i32>,
     /// the spectrum is drawn (`visualise`): the audio track it is made from
     wave: Option<String>,
+    /// it couldn't be streamed and is being fetched whole (`fetched`)
+    fetching: bool,
 }
 
 /// What `start_with` was asked to play.
@@ -486,6 +488,12 @@ fn post(shared: &Arc<Shared>) {
             }
         }
         if dirty & D_END != 0 {
+            // it stopped long before its end: what is there can't be played without the rest (a
+            // phone writes a video's index last, and not every server starts in the middle)
+            let early = status.ended && if status.dur > 0.0 { status.pos + 1.5 < status.dur } else { status.pos < 0.1 };
+            if early && fetch_whole(&st) {
+                return;
+            }
             st.set_player_ended(status.ended);
         }
         if dirty & D_BUF != 0 {
@@ -505,6 +513,9 @@ fn post(shared: &Arc<Shared>) {
             if again {
                 log_line("the download is whole: playing that");
                 retry(&ui);
+                return;
+            }
+            if !status.error.is_empty() && fetch_whole(&st) {
                 return;
             }
             st.set_player_error(status.error.clone().into());
@@ -1270,7 +1281,7 @@ fn start_with(ui: &AppWindow, src: Source) -> bool {
     st.set_player_audio_only(audio || sound);
     st.set_player_keys(true);
     st.set_show_player(true);
-    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None, wave: None }));
+    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None, wave: None, fetching: false }));
     true
 }
 
@@ -1340,6 +1351,54 @@ fn go_back(ui: &AppWindow) {
     set_back(None);
     set_mode(ui, mode);
     ui.global::<AppState>().set_player_inline(true);
+}
+
+/// An attachment that can't be streamed (its address has run out, the server sends no part of it)
+/// is fetched whole, once, and played then (`fetched`); it loads until it's here. `false`: it's a
+/// file already, or nothing Zeux can fetch.
+fn fetch_whole(st: &AppState) -> bool {
+    // (an end and an error may both come of it)
+    if PLAYER.with(|p| p.borrow().as_ref().is_some_and(|p| p.fetching)) {
+        return true;
+    }
+    let go = PLAYER.with(|p| {
+        p.borrow_mut().as_mut().is_some_and(|p| {
+            let go = !p.src.link && p.src.message >= 0 && !std::path::Path::new(&p.src.what).is_file();
+            p.fetching |= go;
+            go
+        })
+    });
+    if !go {
+        return false;
+    }
+    if !crate::backend::fetch_playing(&st.get_player_msg_id()) {
+        PLAYER.with(|p| p.borrow_mut().as_mut().into_iter().for_each(|p| p.fetching = false));
+        return false;
+    }
+    log_line("it can't be streamed: fetching the whole file");
+    st.set_player_loading(true);
+    true
+}
+
+/// The whole file the player waited for is there, or (`None`) couldn't be had.
+pub fn fetched(ui: &AppWindow, path: Option<&str>) {
+    let waits = PLAYER.with(|p| {
+        p.borrow_mut().as_mut().filter(|p| p.fetching).is_some_and(|p| {
+            if let Some(path) = path {
+                p.src.what = path.into();
+                p.src.header.clear();
+            }
+            true
+        })
+    });
+    if waits && path.is_some() {
+        retry(ui);
+    } else if waits {
+        let st = ui.global::<AppState>();
+        st.set_player_loading(false);
+        st.set_player_error("This file couldn't be downloaded".into());
+        PLAYER.with(|p| p.borrow_mut().as_mut().into_iter().for_each(|p| p.fetching = false));
+    }
 }
 
 /// Loads what's playing again, from the start (after an error: Retry).
