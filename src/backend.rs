@@ -1618,7 +1618,11 @@ pub(crate) fn person_color(id: &str) -> Color {
 }
 
 pub(crate) fn initials(name: &str) -> SharedString {
-    let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter(|w| !w.is_empty()).collect();
+    let mut words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter(|w| !w.is_empty()).collect();
+    // (an emoji may be several characters, the first of which is nothing by itself)
+    if words.iter().any(|w| w.contains(char::is_alphanumeric)) {
+        words.retain(|w| w.contains(char::is_alphanumeric));
+    }
     let pick = |w: &str| w.trim_start_matches(['#', '@', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     match words.as_slice() {
         [] => "?".into(),
@@ -9708,5 +9712,7 @@ mod tests {
         assert_eq!(initials("Rust Lang").as_str(), "RL");
         assert_eq!(initials("#general").as_str(), "G");
         assert_eq!(initials("").as_str(), "?");
+        assert_eq!(initials("bo 🏳️‍⚧️").as_str(), "B");
+        assert_eq!(initials("🦊 Ana May").as_str(), "AM");
     }
 }
