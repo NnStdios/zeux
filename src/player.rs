@@ -432,6 +432,12 @@ fn post(shared: &Arc<Shared>) {
         }
         let ui = crate::ui();
         let st = ui.global::<AppState>();
+        // (the video's own shape: a frame's is rounded to whole pixels, and a box made to fit that
+        // would change the next frame's, back and forth)
+        let (vw, vh) = unpack(s.video.load(Ordering::Acquire));
+        if vw > 0 && vh > 0 {
+            st.set_player_aspect(vw as f32 / vh as f32);
+        }
         if let Some(buf) = s.frame.lock().ok().and_then(|mut f| f.take()) {
             st.set_player_frame(Image::from_rgba8(buf));
             let canvas = s.frame_canvas.load(Ordering::Acquire);
@@ -577,6 +583,9 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         let scale = (f64::from(aw) / f64::from(vw)).min(f64::from(ah) / f64::from(vh)).min((2560.0 * 1440.0 / (f64::from(vw) * f64::from(vh))).sqrt());
         let tw = ((f64::from(vw) * scale).round() as u32).max(2) & !1;
         let th = ((f64::from(vh) * scale).round() as u32).max(2) & !1;
+        // an upright one leaves room beside it: what mpv writes over it (Tachytome's menus) gets
+        // some of that, up to a square, instead of breaking its lines within the picture
+        let tw = if tw < th { th.min(aw & !1).max(tw) } else { tw };
         // a new frame, or the paused one at a new size
         if flags & RENDER_UPDATE_FRAME == 0 && (tw, th) == last_size {
             continue;
@@ -1245,6 +1254,7 @@ fn start_with(ui: &AppWindow, src: Source) -> bool {
     st.set_player_inline(can_inline && !big && (sound || st.get_player_in_chat()));
     st.set_player_tachytome(tachytome);
     st.set_player_has_frame(false);
+    st.set_player_aspect(0.0);
     st.set_player_canvas(false);
     st.set_player_wave(false);
     st.set_player_frame(Image::default());

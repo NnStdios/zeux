@@ -4053,7 +4053,7 @@ export component ChatPanel inherits Rectangle {
             }
             // the video that was scrolled out of view, still playing
             if AppState.show-player && AppState.player-float && AppState.player-inline && !AppState.player-fullscreen: Rectangle {
-                property <float> tall: AppState.player-frame.height / max(1, AppState.player-frame.width);
+                property <float> tall: AppState.player-aspect > 0 ? 1 / AppState.player-aspect : 0;
                 width: min(self.tall > 1 ? 180px : 340px, parent.width * 0.5);
                 height: min(self.width * (self.tall > 0 ? self.tall : 0.5625), parent.height * 0.5);
                 x: parent.width - self.width - 20px;

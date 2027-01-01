@@ -2217,6 +2217,8 @@ export global AppState {
     in-out property <bool> show-player;
     in-out property <image> player-frame;
     in-out property <bool> player-has-frame;
+    // the video's width over its height (0: not known yet)
+    in-out property <float> player-aspect;
     // a sound's frame: mpv's messages and menus only, see-through, over Zeux's own view
     in-out property <bool> player-canvas;
     // a sound's spectrum is in that picture

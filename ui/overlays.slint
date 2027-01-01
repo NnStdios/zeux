@@ -2710,6 +2710,64 @@ component Replay inherits Rectangle {
     }
 }
 
+// The big player's buttons on the right, in groups with a small gap between them: cut, then the
+// file (save, link, copy), then the window.
+component PlayerButtons inherits HorizontalLayout {
+    // a row of their own: the window's at its end
+    in property <bool> wide;
+    callback cut();
+    property <bool> file: AppState.player-message >= 0;
+    spacing: 4px;
+    if AppState.player-tachytome: IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.scissors;
+        tint: #ffffffdd;
+        clicked => { AppState.player-cmd("tachytome", 0); root.cut(); }
+    }
+    if AppState.player-tachytome && root.file: Rectangle { width: 8px; }
+    if root.file && !AppState.player-link: IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.download;
+        tint: #ffffffdd;
+        clicked => { AppState.save-media(AppState.player-message); }
+    }
+    if root.file: IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.link;
+        tint: #ffffffdd;
+        clicked => { AppState.copy-link(AppState.player-message); }
+    }
+    if root.file && !AppState.player-link: IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.copy;
+        tint: #ffffffdd;
+        clicked => { AppState.copy-media(AppState.player-message); }
+    }
+    if AppState.player-tachytome || root.file || root.wide: Rectangle {
+        min-width: 8px;
+        horizontal-stretch: root.wide ? 1 : 0;
+    }
+    if AppState.player-can-inline && (!AppState.player-fullscreen || Theme.phone): IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.minimize-2;
+        tint: #ffffffdd;
+        clicked => { AppState.player-cmd("inline", 1); }
+    }
+    // (on a phone it's the whole window already)
+    if !AppState.player-fullscreen && !Theme.phone: IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: AppState.player-mode == 0 ? Icons.maximize : Icons.restore;
+        tint: #ffffffdd;
+        clicked => { AppState.player-cmd("mode", AppState.player-mode == 0 ? 1 : 0); }
+    }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: AppState.player-fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+        tint: #ffffffdd;
+        clicked => { AppState.player-cmd("fullscreen", 0); }
+    }
+}
+
 export component PlayerView inherits Rectangle {
     forward-focus: keys;
     property <bool> show-ui: true;
@@ -2809,10 +2867,16 @@ export component PlayerView inherits Rectangle {
     property <length> fw: AppState.player-frame.width * 1phx;
     property <length> fh: AppState.player-frame.height * 1phx;
     property <float> fit: min(stage.width / max(1px, root.fw), stage.height / max(1px, root.fh));
-    property <float> aspect: AppState.player-has-frame ? max(1px, root.fw) / max(1px, root.fh) : AppState.player-audio-only ? 2.4 : 16 / 9;
+    property <float> aspect: AppState.player-aspect > 0 ? AppState.player-aspect : AppState.player-audio-only ? 2.4 : 16 / 9;
     property <length> box-w: min(root.width * 0.8, (root.height * 0.8 - 20px) * root.aspect);
+    // where the picture is on the stage (a frame may have some room beside it)
+    property <length> pic-w: min(stage.width, stage.height * root.aspect);
+    property <length> pic-h: root.pic-w / root.aspect;
+    // no room for every control in a row: in two then, none is left out
+    property <bool> narrow: stage.width < 660px;
     stage := Rectangle {
-        width: root.boxed ? root.box-w : root.width;
+        // (wider than an upright video, for the controls)
+        width: root.boxed ? max(root.box-w, min(root.width * 0.8, 420px)) : root.width;
         height: root.boxed ? root.box-w / root.aspect : root.height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -2824,12 +2888,13 @@ export component PlayerView inherits Rectangle {
         init => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
         changed width => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
         changed height => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
-        // the picture, as big as it fits
+        // the picture, as big as it fits; where it nearly does as it is, as it is (sharper)
         vid := Image {
-            width: root.fw * root.fit;
-            height: root.fh * root.fit;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            property <float> by: abs(root.fit - 1) < 0.01 ? 1 : root.fit;
+            width: root.fw * self.by;
+            height: root.fh * self.by;
+            x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+            y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
             source: AppState.player-frame;
             visible: AppState.player-has-frame;
         }
@@ -2899,7 +2964,7 @@ export component PlayerView inherits Rectangle {
                     root.poke();
                     return;
                 }
-                let beside = AppState.player-has-frame && (self.mouse-x < vid.x || self.mouse-x > vid.x + vid.width || self.mouse-y < vid.y || self.mouse-y > vid.y + vid.height);
+                let beside = AppState.player-has-frame && (abs(self.mouse-x - self.width / 2) > root.pic-w / 2 || abs(self.mouse-y - self.height / 2) > root.pic-h / 2);
                 if (beside && !root.boxed && !Theme.phone) {
                     AppState.player-cmd("mode", 0);
                 } else {
@@ -2960,7 +3025,7 @@ export component PlayerView inherits Rectangle {
         // the bottom: seek bar and controls
         Rectangle {
             y: parent.height - self.height;
-            height: 96px;
+            height: root.narrow ? 134px : 96px;
             opacity: root.ui-on ? 1 : 0;
             animate opacity { duration: Theme.anim-slow; }
             background: @linear-gradient(0deg, #000000b8 0%, #00000000 100%);
@@ -3035,7 +3100,7 @@ export component PlayerView inherits Rectangle {
                         }
                         // the volume, after play and loop (as on YouTube): the slider opens while the
                         // pointer is on the button or the slider, or while it's dragged
-                        vol := Rectangle {
+                        if !root.narrow: vol := Rectangle {
                             property <bool> dragging;
                             property <bool> open: vol-ta.has-hover || self.dragging;
                             width: self.open ? 196px : 32px;
@@ -3077,6 +3142,12 @@ export component PlayerView inherits Rectangle {
                                 }
                             }
                         }
+                        if root.narrow: VolumePop {
+                            y: (parent.height - self.height) / 2;
+                            size: 32px;
+                            icon-size: 18px;
+                            tint: #ffffffdd;
+                        }
                         Rectangle { width: 6px; }
                         Text {
                             vertical-alignment: center;
@@ -3088,53 +3159,13 @@ export component PlayerView inherits Rectangle {
                         // speed, right of the time
                         SpeedButton { y: (parent.height - self.height) / 2; }
                         Rectangle { horizontal-stretch: 1; }
-                        // on the right, in groups with a small gap between them: cut, then the
-                        // file (save, link, copy), then the window
-                        // (a phone has room for the file's and for the way back)
-                        if AppState.player-tachytome && !Theme.phone: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.scissors;
-                            tint: #ffffffdd;
-                            clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
+                        if !root.narrow: PlayerButtons {
+                            cut => { keys.focus(); }
                         }
-                        if AppState.player-tachytome && AppState.player-message >= 0 && !Theme.phone: Rectangle { width: 8px; }
-                        if AppState.player-message >= 0 && !AppState.player-link: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.download;
-                            tint: #ffffffdd;
-                            clicked => { AppState.save-media(AppState.player-message); }
-                        }
-                        if AppState.player-message >= 0 && !Theme.phone: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.link;
-                            tint: #ffffffdd;
-                            clicked => { AppState.copy-link(AppState.player-message); }
-                        }
-                        if AppState.player-message >= 0 && !AppState.player-link && !Theme.phone: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.copy;
-                            tint: #ffffffdd;
-                            clicked => { AppState.copy-media(AppState.player-message); }
-                        }
-                        if AppState.player-tachytome || AppState.player-message >= 0: Rectangle { width: 8px; }
-                        if AppState.player-can-inline && (!AppState.player-fullscreen || Theme.phone): IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.minimize-2;
-                            tint: #ffffffdd;
-                            clicked => { AppState.player-cmd("inline", 1); }
-                        }
-                        if !AppState.player-fullscreen && !Theme.phone: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: AppState.player-mode == 0 ? Icons.maximize : Icons.restore;
-                            tint: #ffffffdd;
-                            clicked => { AppState.player-cmd("mode", AppState.player-mode == 0 ? 1 : 0); }
-                        }
-                        if !Theme.phone: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: AppState.player-fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
-                            tint: #ffffffdd;
-                            clicked => { AppState.player-cmd("fullscreen", 0); }
-                        }
+                    }
+                    if root.narrow: PlayerButtons {
+                        wide: true;
+                        cut => { keys.focus(); }
                     }
                 }
             }
@@ -3177,14 +3208,24 @@ export component InlinePlayer inherits Rectangle {
     property <length> fw: AppState.player-frame.width * 1phx;
     property <length> fh: AppState.player-frame.height * 1phx;
     property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
-    // small, or an upright video: the minimal controls
-    property <bool> minimal: root.width < 300px || root.fh > root.fw * 1.05;
-    // what the full bar always has (play, volume, the time, save, link, bigger, fullscreen);
-    // as the player narrows, copy goes first, then the speed, then loop
-    property <length> spare: root.width - 300px;
-    property <bool> with-loop: root.spare >= 30px;
-    property <bool> with-speed: root.spare >= 30px + 46px;
-    property <bool> with-copy: root.spare >= 30px + 46px + 30px;
+    // what the bar has: play, the volume and fullscreen always; with more room the next of these,
+    // one after another (the rest is in the big player)
+    property <bool> file: AppState.player-message >= 0;
+    property <length> room: root.width - 14px;
+    // (how much the time takes, in whatever font)
+    clock-wide := Text {
+        visible: false;
+        text: root.clock(AppState.player-dur) + " / " + root.clock(AppState.player-dur);
+        font-size: Theme.fs-xs;
+    }
+    property <length> to-big: 88px + (Theme.phone ? 0px : 30px);
+    property <length> to-save: root.to-big + (root.file && !AppState.player-link ? 30px : 0px);
+    property <length> to-max: root.to-save + (Theme.phone ? 0px : 30px);
+    property <length> to-time: root.to-max + clock-wide.preferred-width + 8px;
+    property <length> to-link: root.to-time + (root.file ? 30px : 0px);
+    property <length> to-loop: root.to-link + 30px;
+    property <length> to-speed: root.to-loop + 46px;
+    property <length> to-copy: root.to-speed + (root.file && !AppState.player-link ? 30px : 0px);
     pure function clock(s: float) -> string {
         let t = max(0, floor(s));
         let m = floor(t / 60);
@@ -3340,13 +3381,13 @@ export component InlinePlayer inherits Rectangle {
         if AppState.player-ended && !AppState.player-loop && AppState.player-error == "": Replay {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            size: root.minimal ? 44px : 56px;
+            size: root.width < 300px ? 44px : 56px;
         }
         // the timeline scrolls as usual
         scroll-event(e) => { return reject; }
         // the bottom, in the big player's order: the seek bar over play, loop, volume, the time
         // and the speed, then the file (save, link, copy), bigger and fullscreen on the right
-        if !root.minimal: Rectangle {
+        Rectangle {
             y: parent.height - self.height;
             height: 66px;
             opacity: root.show-ui ? 1 : 0;
@@ -3377,7 +3418,7 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("pause", 0); root.grab-keys(); }
                     }
-                    if root.with-loop: IconButton {
+                    if root.room >= root.to-loop: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3390,23 +3431,23 @@ export component InlinePlayer inherits Rectangle {
                     // every button has room even so; else it stands above the button
                     VolumePop {
                         y: (parent.height - self.height) / 2;
-                        sideways: root.spare >= 30px + 46px + 30px + 82px;
+                        sideways: root.room >= root.to-copy + 88px;
                     }
-                    Rectangle { width: 4px; }
-                    Text {
+                    if root.room >= root.to-time: Rectangle { width: 4px; }
+                    if root.room >= root.to-time: Text {
                         vertical-alignment: center;
                         text: root.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + root.clock(AppState.player-dur) : "");
                         color: #ffffffcc;
                         font-size: Theme.fs-xs;
                         overflow: elide;
                     }
-                    if root.with-speed: Rectangle { width: 4px; }
-                    if root.with-speed: SpeedButton {
+                    if root.room >= root.to-speed: Rectangle { width: 4px; }
+                    if root.room >= root.to-speed: SpeedButton {
                         small: true;
                         y: (parent.height - self.height) / 2;
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    if AppState.player-message >= 0 && !AppState.player-link: IconButton {
+                    if root.file && !AppState.player-link && root.room >= root.to-save: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3414,7 +3455,7 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.save-media(AppState.player-message); }
                     }
-                    if AppState.player-message >= 0: IconButton {
+                    if root.file && root.room >= root.to-link: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3422,7 +3463,7 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.copy-link(AppState.player-message); }
                     }
-                    if root.with-copy && AppState.player-message >= 0 && !AppState.player-link: IconButton {
+                    if root.file && !AppState.player-link && root.room >= root.to-copy: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3430,8 +3471,8 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.copy-media(AppState.player-message); }
                     }
-                    if AppState.player-message >= 0: Rectangle { width: 6px; }
-                    if !Theme.phone: IconButton {
+                    if root.room >= root.to-time + 6px: Rectangle { width: 6px; }
+                    if !Theme.phone && root.room >= root.to-big: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3440,7 +3481,7 @@ export component InlinePlayer inherits Rectangle {
                         clicked => { AppState.player-cmd("inline", 0); }
                     }
                     // the whole window, not the screen; back into the chat after
-                    if !Theme.phone: IconButton {
+                    if !Theme.phone && root.room >= root.to-max: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3456,74 +3497,6 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("expand", 2); }
                     }
-                }
-            }
-        }
-        // small or upright videos: play, the volume (its slider standing above the button),
-        // the seek bar, save and link (if there's room) and fullscreen, all at the bottom
-        if root.minimal: Rectangle {
-            y: parent.height - self.height;
-            height: 40px;
-            opacity: root.show-ui ? 1 : 0;
-            animate opacity { duration: Theme.anim; }
-            background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
-            TouchArea {
-                clicked => { root.grab-keys(); }
-            }
-            HorizontalLayout {
-                padding-left: 4px;
-                padding-right: 4px;
-                spacing: 4px;
-                IconButton {
-                    y: (parent.height - self.height) / 2;
-                    size: 28px;
-                    icon-size: 14px;
-                    icon: AppState.player-error != "" ? Icons.refresh : AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
-                    tint: #ffffffe0;
-                    clicked => { AppState.player-cmd("pause", 0); root.grab-keys(); }
-                }
-                VolumePop {
-                    y: (parent.height - self.height) / 2;
-                }
-                FSlider {
-                    horizontal-stretch: 1;
-                    y: (parent.height - self.height) / 2;
-                    controlled: true;
-                    value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
-                    enabled: AppState.player-dur > 0;
-                    changed(v) => { AppState.player-cmd("seek", v); }
-                }
-                if root.width >= 200px && AppState.player-message >= 0 && !AppState.player-link: IconButton {
-                    y: (parent.height - self.height) / 2;
-                    size: 28px;
-                    icon-size: 14px;
-                    icon: Icons.download;
-                    tint: #ffffffe0;
-                    clicked => { AppState.save-media(AppState.player-message); }
-                }
-                if root.width >= 200px && AppState.player-message >= 0: IconButton {
-                    y: (parent.height - self.height) / 2;
-                    size: 28px;
-                    icon-size: 14px;
-                    icon: Icons.link;
-                    tint: #ffffffe0;
-                    clicked => { AppState.copy-link(AppState.player-message); }
-                }
-                if root.width >= 240px && !Theme.phone: IconButton {
-                    y: (parent.height - self.height) / 2;
-                    size: 28px;
-                    icon-size: 14px;
-                    icon: Icons.maximize;
-                    tint: #ffffffe0;
-                    clicked => { AppState.player-cmd("expand", 1); }
-                }
-                IconButton {
-                    y: (parent.height - self.height) / 2;
-                    size: 28px;
-                    icon-size: 14px;
-                    icon: Icons.fullscreen;
-                    tint: #ffffffe0;
-                    clicked => { AppState.player-cmd("expand", 2); }
                 }
             }
         }
