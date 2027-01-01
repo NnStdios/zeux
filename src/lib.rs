@@ -67,6 +67,8 @@ mod rows;
 mod saved;
 mod screens;
 mod setfind;
+#[cfg(target_os = "linux")]
+mod secrets;
 mod share;
 mod signin;
 mod sounds;

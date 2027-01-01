@@ -94,6 +94,8 @@ zeux-fluxer = { path = "crates/zeux-fluxer" }
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 # The watcher that opens Zeux again after a crash (src/watch.rs); already in the tree.
 libc = "0.2"
+# KeePassXC over the desktop's Secret Service (src/secrets.rs); already in the tree.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 # desktop notifications (4.11: on the zbus 5 the file dialogs already use)
 [target.'cfg(not(any(windows, target_os = "android")))'.dependencies]

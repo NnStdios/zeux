@@ -1,5 +1,5 @@
 //! Logins from KeePassXC, over the protocol it has for browser add-ons (its Settings → Browser
-//! Integration has to be on): JSON in NaCl boxes, over a local socket (Linux) or pipe (Windows).
+//! Integration has to be on), where there's no better way (src/secrets.rs, on Linux): JSON in NaCl boxes, over a local socket (Linux) or pipe (Windows).
 //! <https://github.com/keepassxreboot/keepassxc-browser/blob/develop/keepassxc-protocol.md>
 //!
 //! The first time, KeePassXC asks the user to let Zeux in and gives that a name; the pair of it is
@@ -42,6 +42,12 @@ fn place() -> Option<PathBuf> {
     // (looking a pipe up by its name would connect to it)
     let there = std::fs::read_dir(r"\\.\pipe\").ok()?.flatten().any(|e| e.file_name().to_string_lossy() == name);
     there.then(|| PathBuf::from(format!(r"\\.\pipe\{name}")))
+}
+
+/// The user let Zeux in this way before, so it asks for no name any longer.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn met() -> bool {
+    there() && !known().is_empty()
 }
 
 /// KeePassXC is running with its browser integration on.
@@ -285,11 +291,24 @@ pub fn save(site: &str, user: &str, password: &str, naming: &dyn Fn()) -> Result
     talk.ask("set-login", json!({"url": site, "submitUrl": site, "id": me.id, "login": user, "password": password, "group": "", "groupUuid": "", "uuid": ""})).map(drop).map_err(|e| e.1)
 }
 
+/// An address without its scheme, port and page.
+fn host(address: &str) -> &str {
+    let a = address.trim();
+    let a = a.split_once("://").map_or(a, |x| x.1).split(['/', '?', '#']).next().unwrap_or("");
+    a.rsplit_once(':').filter(|x| x.1.bytes().all(|b| b.is_ascii_digit())).map_or(a, |x| x.0)
+}
+
+/// An entry with this URL is for the site: it's that host's, or its domain's (as KeePassXC has it
+/// for browsers).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn fits(url: &str, site: &str) -> bool {
+    let (url, site) = (host(url).to_ascii_lowercase(), host(site).to_ascii_lowercase());
+    !url.is_empty() && (url == site || (url.contains('.') && site.ends_with(&format!(".{url}"))))
+}
+
 /// The sites an entry for this server may have as its URL, the likeliest first.
 pub fn sites(protocol: &str, server: &str) -> Vec<String> {
-    let server = server.trim().trim_end_matches('/');
-    let server = server.split_once("://").map_or(server, |x| x.1).split('/').next().unwrap_or("");
-    let host = server.rsplit_once(':').filter(|x| x.1.bytes().all(|b| b.is_ascii_digit())).map_or(server, |x| x.0);
+    let host = host(server);
     let mut v = vec![format!("https://{host}")];
     if protocol == "matrix" {
         // (where its pages for signing in are, and the app most people know it by)
@@ -315,6 +334,8 @@ mod tests {
         assert_eq!(sites("irc", "irc.libera.chat:6697"), ["https://irc.libera.chat"]);
         assert_eq!(sites("stoat", "https://stoat.chat/x"), ["https://stoat.chat"]);
         assert!(sites("stoat", " ").is_empty());
+        assert!(fits("https://matrix.org/login", "https://matrix.org") && fits("Matrix.org", "https://account.matrix.org"));
+        assert!(!fits("https://account.matrix.org", "https://matrix.org") && !fits("org", "https://matrix.org") && !fits("", "https://matrix.org") && !fits("atrix.org", "https://matrix.org"));
         let known = read_known(r#"[{"hash":"h","id":"Zeux","key":"k"},{"id":"no hash"}]"#);
         assert_eq!(known, [Known { hash: "h".into(), id: "Zeux".into(), key: "k".into() }]);
         assert!(read_known("not json").is_empty());

@@ -1,6 +1,6 @@
-//! Signing in with what a password manager holds. On a computer that's KeePassXC (src/keepass.rs);
-//! on Android whichever one is set to autofill there, in a small dialog of Android's own (it
-//! fills Android's text fields, which Zeux's aren't).
+//! Signing in with what a password manager holds. On a computer that's KeePassXC (src/secrets.rs,
+//! src/keepass.rs); on Android whichever one is set to autofill there, in a small dialog of
+//! Android's own (it fills Android's text fields, which Zeux's aren't).
 
 use crate::{AppState, AppWindow, LoginFilled, LoginFound};
 use slint::{ComponentHandle, Model};
@@ -35,7 +35,7 @@ pub fn look(ui: &AppWindow) {
     #[cfg(target_os = "android")]
     let name = if crate::android::autofills() { "a password manager" } else { "" };
     #[cfg(not(target_os = "android"))]
-    let name = if crate::keepass::there() { "KeePassXC" } else { "" };
+    let name = if shared() || crate::keepass::there() { "KeePassXC" } else { "" };
     s.set_login_fill(name.into());
     forget(ui);
 }
@@ -75,6 +75,43 @@ pub fn ask(ui: &AppWindow, protocol: &str, server: &str, user: &str) {
     });
 }
 
+/// KeePassXC is there for every program to ask (src/secrets.rs).
+#[cfg(not(target_os = "android"))]
+fn shared() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::secrets::there();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// KeePassXC's entries for these sites, by the way in that asks the user the least.
+#[cfg(not(target_os = "android"))]
+fn entries(sites: &[String], naming: &dyn Fn()) -> crate::keepass::Result<Vec<Login>> {
+    #[cfg(target_os = "linux")]
+    if crate::secrets::there()
+        && let Some(found) = crate::secrets::logins(sites)?
+    {
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        // (what it shares may be only a part; the other way sees all of it)
+        if !crate::keepass::met() {
+            return Err("KeePassXC shares no entry for this server with other programs (it goes by an entry's URL).".into());
+        }
+    }
+    crate::keepass::logins(sites, naming)
+}
+
+/// A new entry in KeePassXC, by the same way.
+#[cfg(not(target_os = "android"))]
+fn keep(site: &str, user: &str, password: &str, naming: &dyn Fn()) -> crate::keepass::Result<()> {
+    #[cfg(target_os = "linux")]
+    if crate::secrets::there() && crate::secrets::save(site, user, password)? {
+        return Ok(());
+    }
+    crate::keepass::save(site, user, password, naming)
+}
+
 /// Says what to answer when KeePassXC wants a name for Zeux, which it does once.
 #[cfg(not(target_os = "android"))]
 fn naming(ui: &AppWindow) -> impl Fn() + Send + 'static {
@@ -95,7 +132,7 @@ fn find(ui: &AppWindow, sites: Vec<String>, then: impl FnOnce(&AppWindow, crate:
     ui.global::<AppState>().set_login_fill_busy(true);
     let (weak, me, naming) = (ui.as_weak(), ASKED.get(), naming(ui));
     std::thread::spawn(move || {
-        let found = crate::keepass::logins(&sites, &naming);
+        let found = entries(&sites, &naming);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if ASKED.get() == me {
                 ui.global::<AppState>().set_login_fill_busy(false);
@@ -211,7 +248,7 @@ pub fn keep_key(ui: &AppWindow, user: String, server: &str, key: String) {
     let (weak, naming) = (ui.as_weak(), naming(ui));
     ui.global::<AppState>().set_login_fill_busy(true);
     std::thread::spawn(move || {
-        let done = crate::keepass::save(&site, &format!("{user} {RECOVERY}"), key.trim(), &naming);
+        let done = keep(&site, &format!("{user} {RECOVERY}"), key.trim(), &naming);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.global::<AppState>().set_login_fill_busy(false);
             ui.global::<AppState>().set_login_fill_note("".into());
