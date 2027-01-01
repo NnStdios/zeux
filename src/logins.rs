@@ -128,8 +128,9 @@ fn shared() -> bool {
 
 /// KeePassXC's entries for a server. It has two ways in: its browser integration, which looks
 /// through all of them, as for a browser's add-on, and wants a name for Zeux the first time; and
-/// what it shares with every program on Linux, often only a few, which asks for nothing. So the
-/// first is the one once Zeux has a name there; before, the second is enough if it has the server.
+/// what it shares with every program on Linux, which asks for nothing. Where it shares some, that
+/// is the way, and nobody is asked for a name unless they want all of it looked through (`whole`);
+/// the first is for where it doesn't, and once Zeux has a name there.
 #[cfg(not(target_os = "android"))]
 fn entries(asked: &Asked, naming: &dyn Fn()) -> crate::keepass::Result<Found> {
     use crate::keepass;
@@ -160,23 +161,10 @@ fn entries(asked: &Asked, naming: &dyn Fn()) -> crate::keepass::Result<Found> {
             }
         }
         let known = met || asked.whole;
-        let part = !known && keepass::there();
-        // (those that are only near the server wait until all of them were looked through)
-        let exact = all.iter().all(|l| l.at.is_empty()) || !asked.key_of.is_empty();
-        if enough(&all) && (exact || !part) {
-            return Ok(Found { all, part });
+        if enough(&all) {
+            return Ok(Found { all, part: !known && keepass::there() });
         }
-        if !part {
-            return Err(if known { keepass::NOTHING.into() } else { nothing(server, count) });
-        }
-        return match keepass::logins(&sites, naming) {
-            Ok(more) if enough(&more) => whole(more),
-            // (it wasn't given a name: what was there without one)
-            Err(_) if enough(&all) => Ok(Found { all, part }),
-            Ok(_) if enough(&all) => whole(all),
-            Ok(_) => Err(keepass::NOTHING.into()),
-            Err(why) => Err(why),
-        };
+        return Err(if known { keepass::NOTHING.into() } else { nothing(server, count) });
     }
     Err(keepass::NOTHING.into())
 }
