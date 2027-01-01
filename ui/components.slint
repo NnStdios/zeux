@@ -561,6 +561,27 @@ export component PageIn inherits Rectangle {
     }
 }
 
+// Something still loading: a quarter ring going round.
+export component Spinner inherits Rectangle {
+    in property <color> tone: #ffffffaa;
+    in property <length> stroke-width: 2px;
+    width: 18px;
+    height: 18px;
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 18;
+        viewbox-height: 18;
+        // drawn where it is now, not turned as a picture (that wobbled by a pixel)
+        property <angle> a: mod(animation-tick(), 900ms) / 900ms * 360deg;
+        commands: "M " + (9 + 7.5 * sin(self.a)) + " " + (9 - 7.5 * cos(self.a))
+            + " A 7.5 7.5 0 0 1 " + (9 + 7.5 * cos(self.a)) + " " + (9 + 7.5 * sin(self.a));
+        stroke: root.tone;
+        stroke-width: root.stroke-width;
+        stroke-line-cap: round;
+    }
+}
+
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <length> size: 32px;
@@ -572,6 +593,8 @@ export component IconButton inherits Rectangle {
     in property <bool> filled: false;
     // the keyboard is on it (a pane's cursor: the title bar, a chat's header)
     in property <bool> kb: false;
+    // what it started is still going: a ring goes round in the icon's place, a click does nothing
+    in property <bool> busy: false;
     out property <bool> hovered: ta.has-hover;
     out property <bool> pressed: ta.pressed;
     // Ctrl was held when the click began (read it in `clicked`)
@@ -598,15 +621,32 @@ export component IconButton inherits Rectangle {
         SelectFlash { on: !AppState.by-pointer; border-radius: parent.border-radius; }
     }
     Image {
+        visible: !root.busy;
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
         colorize: filled ? (danger ? #ffffff : Theme.accent-fg) : danger && active ? Theme.danger : active ? root.active-tint : ta.has-hover ? Theme.text : root.tint;
         animate colorize { duration: Theme.anim; easing: Motion.ease; }
     }
+    if root.busy: Spinner {
+        width: root.icon-size;
+        height: root.icon-size;
+        tone: root.tint;
+    }
     ta := TouchArea {
+        // (a finger takes more room than the button has: some over and under it, and a little
+        // beside it, where the next one may be)
+        property <length> more: AppState.touch ? clamp((44px - root.size) / 2, 0px, 6px) : 0px;
+        x: -min(self.more, 2px);
+        y: -self.more;
+        width: root.width + 2 * min(self.more, 2px);
+        height: root.height + 2 * self.more;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            if (!root.busy) {
+                root.clicked();
+            }
+        }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {
                 root.ctrl = e.modifiers.control;
@@ -2065,27 +2105,6 @@ export component SectionLabel inherits Text {
 export component Divider inherits Rectangle {
     height: 1px;
     background: Theme.divider;
-}
-
-// Something still loading: a quarter ring going round.
-export component Spinner inherits Rectangle {
-    in property <color> tone: #ffffffaa;
-    in property <length> stroke-width: 2px;
-    width: 18px;
-    height: 18px;
-    Path {
-        width: root.width;
-        height: root.height;
-        viewbox-width: 18;
-        viewbox-height: 18;
-        // drawn where it is now, not turned as a picture (that wobbled by a pixel)
-        property <angle> a: mod(animation-tick(), 900ms) / 900ms * 360deg;
-        commands: "M " + (9 + 7.5 * sin(self.a)) + " " + (9 - 7.5 * cos(self.a))
-            + " A 7.5 7.5 0 0 1 " + (9 + 7.5 * cos(self.a)) + " " + (9 + 7.5 * sin(self.a));
-        stroke: root.tone;
-        stroke-width: root.stroke-width;
-        stroke-line-cap: round;
-    }
 }
 
 // Skeleton block with a "shimmer" effect (runs only while it is visible).

@@ -294,7 +294,7 @@ const AVATAR_WAIT: Duration = Duration::from_secs(60);
 fn light(v: &[Message]) -> Vec<Message> {
     v.iter()
         .map(|m| {
-            let mut m = m.clone();
+            let mut m = Message { saving: false, ..m.clone() };
             if m.image_ready || m.has_blur {
                 m.image = Image::default();
                 m.image_ready = false;
@@ -356,6 +356,8 @@ struct Pics {
     /// Attachments that came without a size: sized by their picture once it's here.
     no_size: HashSet<String>,
     asked: HashSet<String>,
+    /// files being saved: where to, and whose they are (the account, the message)
+    saving: HashMap<String, (String, String)>,
     /// to be asked for, the first one next: (account, room, event, how large)
     wanted: VecDeque<(String, String, String, u32)>,
     /// asked for just now, without an answer yet
@@ -788,6 +790,11 @@ fn place_cards(blocks: &mut [crate::TextBlock], urls: &[String]) -> bool {
 }
 
 impl Pics {
+    /// Whether that message's file is being saved.
+    fn saves(&self, event: &str) -> bool {
+        self.saving.values().any(|(_, e)| e == event)
+    }
+
     /// Of the links' GIFs only so many move, for the memory their frames take: past that the one whose
     /// message is furthest up doesn't any longer (`at`: its row, `None`: in no message here).
     fn stand_still(&mut self, at: impl Fn(&str) -> Option<usize>) -> Option<String> {
@@ -2942,6 +2949,9 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::Avatar { account, url, picture, animation } => avatar_in(ui, &account, &url, picture, animation),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, path, then, .. } => {
+                if with_net(|n| n.pics.saving.remove(&path)).flatten().is_some() {
+                    show_saving(app, ui);
+                }
                 if !text.is_empty() {
                     toast(ui, &text);
                 }
@@ -4587,6 +4597,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             mentions_me: m.mentions_me,
             pending: m.pending,
             uploaded: m.uploaded,
+            saving: pics.saves(&m.id),
             reply_author: m.reply_author.clone().into(),
             reply_text: first_line(&m.reply_text).into(),
             reply_id: m.reply_id.clone().into(),
@@ -5342,6 +5353,9 @@ fn sharpen_in_chat(app: &App, event: &str, frames: &ModelRc<Image>) {
 /// Fills in the pictures a list of messages has by now (a cached chat shown again).
 pub fn fill_pictures(v: &mut [Message]) {
     with_net(|n| {
+        if !n.pics.saving.is_empty() {
+            v.iter_mut().for_each(|m| m.saving = n.pics.saves(m.id.as_str()));
+        }
         for m in v.iter_mut().filter(|m| m.has_image && !m.image_ready && !m.media_kind.is_empty()) {
             if let Some(i) = n.pics.thumbs.get(m.id.as_str()) {
                 m.image = n.pics.lows.get(m.id.as_str()).unwrap_or(i).clone();
@@ -5415,6 +5429,19 @@ fn safe_name(name: &str) -> String {
     if n.is_empty() { "attachment".into() } else { n }
 }
 
+/// The messages of the open chat, and the viewer, say whether their file is being saved.
+fn show_saving(app: &App, ui: &AppWindow) {
+    for i in 0..app.messages.row_count() {
+        let Some(mut m) = app.messages.row_data(i) else { continue };
+        let on = with_net(|n| n.pics.saves(m.id.as_str())).unwrap_or(false);
+        if m.saving != on {
+            m.saving = on;
+            app.messages.set_row_data(i, m);
+        }
+    }
+    st(ui).set_viewer_saving(with_net(|n| n.pics.viewing.as_ref().is_some_and(|v| n.pics.saves(v))).unwrap_or(false));
+}
+
 /// A message's attachment: saved (`Toast`; where: `features::save_to`), or fetched into the cache
 /// and then opened with the system's app, copied or played. `true`: handled.
 pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> bool {
@@ -5423,6 +5450,10 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
     let Some(m) = app.messages.row_data(mi) else { return true };
     if m.media_kind.is_empty() {
         return false;
+    }
+    // (pressed again while it's on its way)
+    if !open && with_net(|n| n.pics.saves(m.id.as_str())).unwrap_or(false) {
+        return true;
     }
     let name = with_net(|n| n.pics.names.get(m.id.as_str()).map(|x| x.0.clone())).flatten().unwrap_or_default();
     let name = safe_name(&name);
@@ -5437,6 +5468,12 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
     }
     if then == AfterSave::Play {
         with_net(|n| n.to_play = Some((m.id.to_string(), mi as i32)));
+    }
+    // (its button turns until it's there)
+    if then == AfterSave::Toast {
+        with_net(|n| n.pics.saving.insert(path.clone(), (account.clone(), m.id.to_string())));
+        show_saving(app, ui);
+        toast(ui, &format!("Downloading {name}…"));
     }
     // already fetched once: no need to download it again
     if open && std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) && then != AfterSave::Open {
@@ -6157,6 +6194,7 @@ pub fn focus_changed(focused: bool) {
 fn restarted(app: &App, ui: &AppWindow, account: &str) {
     let mine = with_net(|n| {
         n.pics.on_way.clear();
+        n.pics.saving.retain(|_, s| s.0 != account);
         n.pics.asked.retain(|k| n.pics.thumbs.contains_key(k));
         n.pics.asked_links.retain(|k| n.pics.previews.contains_key(k));
         n.invites_busy.retain(|k| k.0 != account);
@@ -6677,6 +6715,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.first_new == b.first_new
         && a.pending == b.pending
         && a.uploaded == b.uploaded
+        && a.saving == b.saving
         && a.mentions_me == b.mentions_me
         && (a.failed, a.waiting, &a.send_error) == (b.failed, b.waiting, &b.send_error)
         && a.time == b.time

@@ -2501,7 +2501,7 @@ export component ImageViewer inherits Rectangle {
             }
             Rectangle { width: 1px; height: 22px; y: (parent.height - self.height) / 2; background: #ffffff22; }
             // the file, in the same order as everywhere: save, link, copy
-            IconButton { icon: Icons.download; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.save-image(); } }
+            IconButton { icon: Icons.download; busy: AppState.viewer-saving; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.save-image(); } }
             if AppState.viewer-has-link: IconButton { icon: Icons.link; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-viewer-link(); } }
             IconButton { icon: Icons.copy; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-image(); } }
         }
@@ -2947,12 +2947,16 @@ component Loaded inherits Rectangle {
 component PlayerButton inherits Rectangle {
     in property <image> icon;
     in property <bool> active;
+    in property <bool> busy;
     callback clicked();
-    width: 32px;
+    width: AppState.touch ? 40px : 32px;
     IconButton {
+        size: root.width;
+        icon-size: AppState.touch ? 20px : 18px;
         y: (parent.height - self.height) / 2;
         icon: root.icon;
         active: root.active;
+        busy: root.busy;
         tint: #ffffffdd;
         clicked => { root.clicked(); }
     }
@@ -2996,6 +3000,7 @@ component PlayerButtons inherits HorizontalLayout {
     if AppState.player-tachytome && root.file: Rectangle { width: 8px; }
     if root.file && !AppState.player-link: PlayerButton {
         icon: Icons.download;
+        busy: AppState.player-saving;
         clicked => { AppState.save-media(AppState.player-message); }
     }
     if root.file: PlayerButton {
@@ -3486,6 +3491,7 @@ export component PlayerView inherits Rectangle {
                         }
                         if root.narrow && AppState.player-message >= 0 && !AppState.player-link: PlayerButton {
                             icon: Icons.download;
+                            busy: AppState.player-saving;
                             clicked => { AppState.save-media(AppState.player-message); }
                         }
                         if root.narrow: PlayerButton {
@@ -3830,6 +3836,7 @@ export component InlinePlayer inherits Rectangle {
                         size: 28px;
                         icon-size: 14px;
                         icon: Icons.download;
+                        busy: AppState.player-saving;
                         tint: #ffffffe0;
                         clicked => { AppState.save-media(AppState.player-message); }
                     }

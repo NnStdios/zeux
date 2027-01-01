@@ -1313,7 +1313,7 @@ component MessageRow inherits Rectangle {
                                 background: #000000b0;
                                 mal := HorizontalLayout {
                                     padding: 1px;
-                                    IconButton { icon: Icons.download; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.save-media(root.index); } }
+                                    IconButton { icon: Icons.download; busy: m.saving; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.save-media(root.index); } }
                                     IconButton { icon: Icons.link; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.copy-link(root.index); } }
                                     IconButton { icon: Icons.copy; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.copy-media(root.index); } }
                                 }
@@ -1343,6 +1343,14 @@ component MessageRow inherits Rectangle {
                             background: Theme.glass-strong;
                             border-width: 1px;
                             border-color: m.zeux-cloud ? Theme.accent.with-alpha(0.4) : Theme.glass-border;
+                            // (a finger: a tap anywhere on a file's card saves it)
+                            if AppState.touch && !fc.audio && !(m.pending && m.own): TouchArea {
+                                clicked => {
+                                    if (!m.saving) {
+                                        AppState.save-media(root.index);
+                                    }
+                                }
+                            }
                             HorizontalLayout {
                                 padding: 12px;
                                 spacing: 12px;
@@ -1398,6 +1406,7 @@ component MessageRow inherits Rectangle {
                                     }
                                     if !fc.audio: Text {
                                         text: m.pending && m.own ? "Uploading" + (m.uploaded > 0 ? " · " + round(m.uploaded * 100) + "%" : "…") + (m.file-size == "" ? "" : " of " + m.file-size)
+                                            : m.saving ? "Downloading…" + (m.file-size == "" ? "" : " · " + m.file-size)
                                             : m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
                                         color: Theme.text-faint;
                                         font-size: Theme.fs-xs;
@@ -1460,6 +1469,7 @@ component MessageRow inherits Rectangle {
                                     }
                                     IconButton {
                                         icon: Icons.download;
+                                        busy: m.saving;
                                         y: (parent.height - self.height) / 2;
                                         clicked => { AppState.save-media(root.index); }
                                     }

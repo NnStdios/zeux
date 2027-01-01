@@ -783,7 +783,7 @@ impl Account {
             }
             C::SaveMedia { room, event, path, then } => match self.attachment(&room, &event) {
                 Some(url) => self.save(url + "/original", path, then),
-                None => self.ctx.notice("Open the chat again to save that"),
+                None => self.ctx.send(Event::Saved { account: self.ctx.id.clone(), text: "Open the chat again to save that".into(), path, then: AfterSave::Toast }),
             },
             C::StreamUrl { room, event, .. } => {
                 let url = self.attachment(&room, &event).map(|u| u + "/original").unwrap_or_default();

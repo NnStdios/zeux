@@ -735,7 +735,7 @@ impl Account {
             C::SaveAvatar { url, path, then } => self.save(url.replace("size=128", "size=1024"), path, then),
             C::SaveMedia { room, event, path, then } => match self.w.file(Id::of(&room), Id::of(&event)) {
                 Some(f) => self.save(f.url, path, then),
-                None => self.ctx.notice("Open the chat again to save that"),
+                None => self.ctx.send(Event::Saved { account: self.ctx.id.clone(), text: "Open the chat again to save that".into(), path, then: AfterSave::Toast }),
             },
             C::StreamUrl { room, event, .. } => {
                 let url = self.w.file(Id::of(&room), Id::of(&event)).map(|f| f.url).unwrap_or_default();

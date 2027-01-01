@@ -1445,6 +1445,7 @@ fn show_picture(app: &mut App, ui: &AppWindow, i: usize) {
     }
     let s = st(ui);
     VIEWING.with(|v| *v.borrow_mut() = m.id.to_string());
+    s.set_viewer_saving(m.saving);
     s.set_viewer_prev(picture_near(app, i, -1).is_some());
     s.set_viewer_next(picture_near(app, i, 1).is_some());
     s.set_viewer_image(m.image.clone());

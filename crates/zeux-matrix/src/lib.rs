@@ -1400,7 +1400,7 @@ impl Account {
             }
             AccountCommand::SaveMedia { room, event, path, then } => {
                 let Some(c) = self.content_of(&room, &event) else {
-                    self.ctx.notice("Open the room again to save that");
+                    self.ctx.send(Event::Saved { account: self.ctx.id.clone(), text: "Open the room again to save that".into(), path, then: AfterSave::Toast });
                     return;
                 };
                 let (client, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());

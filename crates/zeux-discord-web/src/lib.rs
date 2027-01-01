@@ -1454,7 +1454,7 @@ impl Account {
             AccountCommand::Media { room, event, full, max_side } => self.media(&room, Picture { event, full, side: max_side }),
             AccountCommand::SaveMedia { room, event, path, then } => match self.attachment(&room, &event) {
                 Some(a) => self.save(a.url, path, then),
-                None => self.ctx.notice("Open the channel again to save that"),
+                None => self.ctx.send(Event::Saved { account: self.ctx.id.clone(), text: "Open the channel again to save that".into(), path, then: AfterSave::Toast }),
             },
             AccountCommand::SaveAvatar { url, path, then } => self.save(url.replace("?size=80", "?size=4096").replace("?size=96", "?size=4096"), path, then),
             AccountCommand::StreamUrl { room, event, .. } => {
