@@ -11025,7 +11025,7 @@ dependencies = [
 
 [[package]]
 name = "zeux"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "arboard",
  "base64 0.22.1",
