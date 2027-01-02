@@ -894,6 +894,12 @@ What nn ran into with the builds of round 39.
 - **How it was tried**: on Linux two Zeux (one phone-sized) with a local Matrix server; KeePassXC 2.8 with a database made up for it. Android in the emulator, by touch: signing in, verifying with another session, the player, the keyboard closed by Back, by leaving and by the lock, 60 pictures of different dates, the notification swiped away and a message after it, KeePassDX 4.6.3 as the password manager. Not on a real phone.
 - **Notifications without Stay connected**: wanted, see round 43.
 
+### Round 46 (nn, Jan 2)
+- ~~**A message sent long after the one before had no time**~~: one person's messages went on under the first one's name however late they came. After seven minutes the next one has its name and time again (`mock::goes_on`, threads too).
+- ~~**Scrolling in small lists**~~: KeePassXC's entries, Mumble's saved servers and a cloud folder's files had Slint's own wheel, which drops what is left of a notch at the next one. They glide as the other lists do, a notch moves a list by 0.6 of its view at most, and at the end the wheel goes on to what the list is in.
+- ~~**Android: a fullscreen video lost half its frames**~~: mpv draws on the processor, and made every frame as large as the screen. It's drawn in its own size there and the graphics card makes it fit (`drawn_scale`). Not tried on a phone yet.
+- ~~**Android: a video played on beside the lists**~~: it pauses when the chat's page goes off the screen, and goes on when it's back. A sound plays on. Not tried on a phone yet.
+
 ### Round 45 (nn, Jan 1)
 - **Basic editing of a picture before it's sent** (to do): crop, turn, draw on it, cover something up; from the viewer a waiting picture opens in, beside what it can be turned into. A video: cut it (the player's scissors do that for one that came).
 - ~~**KeePassXC asks no name where the Secret Service is on**~~: what it shares there is the answer, or that it has nothing for the server; the name is asked for only by "Look through all entries…", or where no Secret Service is. (Two settings of KeePassXC: browsers' extensions use its Browser Integration, not the Secret Service.)
