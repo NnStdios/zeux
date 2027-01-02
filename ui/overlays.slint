@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile, UserConnection } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, DialogScroll, Spinner, LineInput } from "components.slint";
+import { Glide, Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, DialogScroll, Spinner, LineInput } from "components.slint";
 import { SecretField } from "account.slint";
 
 // The quick switcher's field, its rows and its keys: in a dialog in the middle of the window
@@ -358,9 +358,11 @@ export component AddAccountModal inherits Glass {
                         border-radius: Theme.r-sm;
                         background: Theme.hover;
                         clip: true;
-                        ListView {
+                        // (the rows pass the wheel on to the glide: the ListView's own drops what is
+                        // left of a notch at the next one)
+                        favs := ListView {
                             x: 4px;
-                            y: 4px;
+                            y: 4px + favs-glide.over;
                             width: parent.width - 8px;
                             height: parent.height - 8px;
                             for fav in AppState.mumble-favourites: Rectangle {
@@ -382,8 +384,20 @@ export component AddAccountModal inherits Glass {
                                         root.password = fav.password;
                                     }
                                     double-clicked => { AppState.add-mumble-server(fav.address, fav.password); }
+                                    scroll-event(e) => {
+                                        if (favs-glide.wheel(e.delta-y)) {
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
                                 }
                             }
+                        }
+                        favs-glide := Glide {
+                            content-height: favs.content-height;
+                            view-height: favs.visible-height;
+                            nested: true;
+                            pos <=> favs.content-y;
                         }
                     }
                 }
@@ -537,9 +551,10 @@ export component AddAccountModal inherits Glass {
                     border-color: Theme.glass-border;
                     background: Theme.glass;
                     clip: true;
-                    ListView {
+                    // (the rows pass the wheel on, as Mumble's saved servers do)
+                    logins := ListView {
                         x: 4px;
-                        y: 4px;
+                        y: 4px + logins-glide.over;
                         width: parent.width - 8px;
                         height: parent.height - 8px;
                         for l in AppState.login-found: Rectangle {
@@ -556,8 +571,20 @@ export component AddAccountModal inherits Glass {
                             lta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { AppState.login-fill-pick(l.at); }
+                                scroll-event(e) => {
+                                    if (logins-glide.wheel(e.delta-y)) {
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
                             }
                         }
+                    }
+                    logins-glide := Glide {
+                        content-height: logins.content-height;
+                        view-height: logins.visible-height;
+                        nested: true;
+                        pos <=> logins.content-y;
                     }
                 }
             }

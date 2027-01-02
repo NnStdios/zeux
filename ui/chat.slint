@@ -166,12 +166,20 @@ component CloudLine inherits Rectangle {
     in property <CloudItem> item;
     callback open();
     callback save();
+    // the wheel over the row: the list glides it
+    callback wheel(length) -> bool;
     height: 30px;
     border-radius: Theme.r-sm - 2px;
     background: ta.has-hover || dl.hovered ? Theme.hover : transparent;
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.open(); }
+        scroll-event(e) => {
+            if (root.wheel(e.delta-y)) {
+                return accept;
+            }
+            return reject;
+        }
     }
     HorizontalLayout {
         padding-left: 8px;
@@ -1599,16 +1607,23 @@ component MessageRow inherits Rectangle {
                                     border-radius: Theme.r-sm;
                                     background: Theme.hover;
                                     clip: true;
-                                    ListView {
+                                    files := ListView {
                                         x: 4px;
-                                        y: 4px;
+                                        y: 4px + files-glide.over;
                                         width: parent.width - 8px;
                                         height: parent.height - 8px;
                                         for it[i] in m.cloud-items: CloudLine {
                                             item: it;
                                             open => { AppState.cloud-open(root.index, i); }
                                             save => { AppState.cloud-save(root.index, i); }
+                                            wheel(d) => { return files-glide.wheel(d); }
                                         }
+                                    }
+                                    files-glide := Glide {
+                                        content-height: files.content-height;
+                                        view-height: files.visible-height;
+                                        nested: true;
+                                        pos <=> files.content-y;
                                     }
                                 }
                                 HorizontalLayout {

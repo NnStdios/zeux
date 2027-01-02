@@ -2403,6 +2403,10 @@ export component Kbd inherits Rectangle {
 export component Glide {
     in property <length> content-height;
     in property <length> view-height;
+    // a list in something that scrolls itself (a message, a dialog): turned on at its end, the
+    // wheel goes on to that
+    in property <bool> nested;
+    property <float> turned: 0;
     in-out property <length> pos: 0px;
     // how far the list is drawn past its top (+) or bottom (-) end
     out property <length> over: 0px;
@@ -2446,14 +2450,20 @@ export component Glide {
     }
     // The wheel. Slint gives a mouse's notch as 60 px (a line): the desktop's lines per notch
     // of those (AppState.wheel-lines). A touchpad's or a smooth wheel's pixels (not whole
-    // lines) move it twice their distance. Both times the Scroll speed setting. False when the
-    // list has nothing to scroll (the wheel goes on to what is under it).
+    // lines) move it twice their distance. Both times the Scroll speed setting. A notch is at most
+    // a good half of the view: in a list of four rows three lines went past all it showed. False
+    // when the list has nothing to scroll (the wheel goes on to what is under it).
     public function wheel(d: length) -> bool {
         if (d == 0px || root.content-height <= root.view-height) {
             return false;
         }
+        if (root.nested && !root.gliding && root.since(root.turned) > 300
+            && (d > 0px ? root.pos > -0.5px : root.pos < root.lowest + 0.5px)) {
+            return false;
+        }
+        root.turned = AppState.now-ms();
         let notch = abs(Math.mod(d / 1px, 60)) < 0.01;
-        root.glide(d * AppState.scroll-speed * (notch ? AppState.wheel-lines : 2));
+        root.glide(d * AppState.scroll-speed * (notch ? min(AppState.wheel-lines, 0.6 * root.view-height / 60px) : 2));
         return true;
     }
     public function glide(d: length) {
