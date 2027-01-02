@@ -2389,6 +2389,8 @@ export global AppState {
     // a video playing in the chat is on screen (told again with each frame): scrolled away it
     // pauses, and goes on once it's back
     callback player-in-view();
+    // a phone's chat is off the screen (its lists or its members are on it), or back
+    callback player-away(bool);
 
     // ---- cursor and settings sharing ----
     callback caret-changed();

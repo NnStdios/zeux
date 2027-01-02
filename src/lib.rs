@@ -3942,6 +3942,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));
     s.on_player_resized(|w, h| player::set_area(w, h));
     s.on_player_in_view(|| player::in_view(&ui()));
+    s.on_player_away(|on| player::away(&ui(), on));
     s.on_player_reveal(|| {
         with_app(|app, ui| {
             let s = st(ui);

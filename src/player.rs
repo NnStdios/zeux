@@ -1149,6 +1149,8 @@ fn unseen_frame(st: &AppState) {
                 h.set(a, "pause", "yes");
             });
             UNSEEN.set(None);
+    /// It was paused because a phone went from the chat to another page (`away`).
+    static AWAY: Cell<bool> = const { Cell::new(false) };
         }
         None => {}
     }
@@ -1181,6 +1183,22 @@ pub fn chat_changed(ui: &AppWindow, key: &str) {
     let st = ui.global::<AppState>();
     if changed && st.get_show_player() && st.get_player_inline() && !st.get_player_fullscreen() {
         close(ui);
+    }
+}
+
+/// A phone's chat went off the screen, for the lists or the members, or came back: a video playing
+/// in it pauses, and goes on if this is what paused it. (Its row is still there, so `in_view` knows
+/// nothing of it.) A sound plays on.
+pub fn away(ui: &AppWindow, on: bool) {
+    let st = ui.global::<AppState>();
+    let pause = if on {
+        st.get_show_player() && st.get_player_inline() && !st.get_player_audio_only() && !st.get_player_paused()
+    } else {
+        AWAY.get()
+    };
+    AWAY.set(on && pause);
+    if pause {
+        with_player(|a, h, _| _ = h.set(a, "pause", if on { "yes" } else { "no" }));
     }
 }
 
@@ -1379,6 +1397,10 @@ fn start_with(ui: &AppWindow, src: Source) -> bool {
     st.set_player_keys(true);
     st.set_show_player(true);
     PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None, wave: None, fetching: false }));
+    // (it took a while to come, and the phone is on another page by now)
+    if ui.global::<crate::Theme>().get_phone() && st.get_phone_page() != 1 {
+        away(ui, true);
+    }
     true
 }
 
@@ -1655,6 +1677,7 @@ pub fn close(ui: &AppWindow) {
             let _ = r.join();
         }
         h.cmd(a, &["quit"]);
+    AWAY.set(false);
         for t in threads {
             let _ = t.join();
         }

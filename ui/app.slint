@@ -147,6 +147,9 @@ export component AppWindow inherits Window {
     property <length> pulled: !AppState.sliding ? 0px
         : root.at-end ? (AppState.soft-ends > 0 ? AppState.slide-x / 6 : 0px)
         : clamp(AppState.slide-x, -root.width, root.width);
+    // the chat is off the screen: a video playing in it waits
+    property <bool> chat-away: Theme.phone && AppState.phone-page != 1;
+    changed chat-away => { AppState.player-away(self.chat-away); }
     property <bool> may-slide: Theme.phone && !root.modal && !AppState.show-emoji && !AppState.show-gif && AppState.react-for < 0;
     changed may-slide => { AppState.can-slide = self.may-slide; }
     property <bool> members-page: Theme.phone && root.members-there;
