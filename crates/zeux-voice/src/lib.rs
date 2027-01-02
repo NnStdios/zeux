@@ -374,12 +374,14 @@ impl Engine {
             },
         };
         let mut pcm = Vec::with_capacity(FRAME * 2);
+        let mut anew = s.next_seq.is_none();
         if let Some(next) = s.next_seq {
             if seq > next && seq - next <= 10 {
                 // lost frames: let Opus conceal them
                 let _ = s.dec.conceal(((seq - next) as usize) * 480, &mut pcm);
-            } else if seq + 50 < next {
-                // the sender restarted its count
+            } else if seq > next || seq + 50 < next {
+                // too many to conceal, or the sender restarted its count
+                anew = true;
             } else if seq < next {
                 return; // too late, already played past it
             }
@@ -392,7 +394,11 @@ impl Engine {
         let mut out = Vec::with_capacity(pcm.len() * out_rate as usize / RATE as usize + 2);
         s.rs.run(&pcm, &mut out);
         let mut sp = self.shared.speakers.lock().unwrap();
-        sp.entry(speaker).or_insert_with(|| Speaker { sound: Jitter::new(out_rate), heard: None }).sound.push(&out, last);
+        let sound = &mut sp.entry(speaker).or_insert_with(|| Speaker { sound: Jitter::new(out_rate), heard: None }).sound;
+        if anew {
+            sound.anew();
+        }
+        sound.push(&out, last);
     }
 
     /// Those whose sound is playing (a gap between two packets isn't the end of it).
