@@ -895,7 +895,7 @@ What nn ran into with the builds of round 39.
 - **Notifications without Stay connected**: wanted, see round 43.
 
 ### Round 46 (nn, Jan 2)
-- ~~**A message sent long after the one before had no time**~~: one person's messages went on under the first one's name however late they came. After seven minutes the next one has its name and time again (`mock::goes_on`, threads too).
+- ~~**A message sent long after the one before had no time**~~: one person's messages went on under the first one's name however late they came. After five minutes the next one has its name and time again (`mock::goes_on`, threads too).
 - ~~**Scrolling in small lists**~~: KeePassXC's entries, Mumble's saved servers and a cloud folder's files had Slint's own wheel, which drops what is left of a notch at the next one. They glide as the other lists do, a notch moves a list by 0.6 of its view at most, and at the end the wheel goes on to what the list is in.
 - ~~**Android: a fullscreen video lost half its frames**~~: mpv draws on the processor, and made every frame as large as the screen. It's drawn in its own size there and the graphics card makes it fit (`drawn_scale`). Not tried on a phone yet.
 - ~~**Android: a video played on beside the lists**~~: it pauses when the chat's page goes off the screen, and goes on when it's back. A sound plays on. Not tried on a phone yet.

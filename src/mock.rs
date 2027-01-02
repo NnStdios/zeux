@@ -190,7 +190,7 @@ pub fn bot(mut m: Message) -> Message {
 }
 
 /// So long after somebody's last message, their next one has its own name and time again (min).
-const APART: i32 = 7;
+const APART: i32 = 5;
 
 /// `b`, right after `a`, goes on under its name: the same author, soon after, no answer.
 pub fn goes_on(a: &Message, b: &Message) -> bool {
@@ -1047,7 +1047,7 @@ mod tests {
     #[test]
     fn a_later_message_has_its_time_again() {
         let at = |id: &str, author: &str, min: i32| Message { id: id.into(), author: author.into(), sent_min: min, ..Default::default() };
-        let v = group(vec![at("1", "ana", 100), at("2", "ana", 106), at("3", "ana", 113), at("4", "ana", 113), at("5", "bo", 114)]);
+        let v = group(vec![at("1", "ana", 100), at("2", "ana", 104), at("3", "ana", 109), at("4", "ana", 109), at("5", "bo", 110)]);
         assert_eq!(v.iter().map(|m| m.grouped).collect::<Vec<_>>(), [false, true, false, true, false]);
     }
 }
