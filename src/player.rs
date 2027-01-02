@@ -612,6 +612,25 @@ pub fn bars(ui: &AppWindow, away: bool) {
     let _ = (ui, away);
 }
 
+/// How much larger or smaller than the video (`vw` × `vh`) mpv draws it for a view of `aw` × `ah`:
+/// the size it's shown at (mpv scales better than a stretched picture), but no bigger than
+/// 2560 × 1440, as the software renderer's work grows with it.
+///
+/// A phone hasn't the time for that: to fill the screen with a 720p video took 80 times what drawing
+/// it as it is does (25 ms a frame on a PC), which halved the frames. It's drawn in its own size
+/// there, never larger, and the graphics card makes it fit; only a view much smaller (the chat's) or
+/// a video above 1080p is worth shrinking it for.
+fn drawn_scale((vw, vh): (u32, u32), (aw, ah): (u32, u32), phone: bool) -> f64 {
+    let (w, h) = (f64::from(vw), f64::from(vh));
+    let fit = (f64::from(aw) / w).min(f64::from(ah) / h);
+    let most = |pixels: f64| (pixels / (w * h)).sqrt();
+    if !phone {
+        fit.min(most(2560.0 * 1440.0))
+    } else {
+        (if fit > 0.66 { 1.0 } else { fit }).min(most(1920.0 * 1080.0))
+    }
+}
+
 /// Draws frames as mpv makes them, at the size they're shown at.
 fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
     let mut ctx: *mut c_void = std::ptr::null_mut();
@@ -662,9 +681,7 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         if vw == 0 || vh == 0 || aw == 0 || ah == 0 {
             continue;
         }
-        // the size it's shown at (mpv scales better than a stretched picture), but no bigger
-        // than 2560 × 1440: the software renderer's work grows with it
-        let scale = (f64::from(aw) / f64::from(vw)).min(f64::from(ah) / f64::from(vh)).min((2560.0 * 1440.0 / (f64::from(vw) * f64::from(vh))).sqrt());
+        let scale = drawn_scale((vw, vh), (aw, ah), cfg!(target_os = "android") && !see_through);
         let tw = ((f64::from(vw) * scale).round() as u32).max(2) & !1;
         let th = ((f64::from(vh) * scale).round() as u32).max(2) & !1;
         // an upright one leaves room beside it: what mpv writes over it (Tachytome's menus) gets
@@ -1132,6 +1149,8 @@ thread_local! {
     /// Frames of the video in the chat since it was last known to be on screen; `None`: it was
     /// scrolled away and paused for it.
     static UNSEEN: Cell<Option<u32>> = const { Cell::new(Some(0)) };
+    /// It was paused because a phone went from the chat to another page (`away`).
+    static AWAY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A frame came for a video playing in the chat. Nobody took the last ones: its message was
@@ -1149,8 +1168,6 @@ fn unseen_frame(st: &AppState) {
                 h.set(a, "pause", "yes");
             });
             UNSEEN.set(None);
-    /// It was paused because a phone went from the chat to another page (`away`).
-    static AWAY: Cell<bool> = const { Cell::new(false) };
         }
         None => {}
     }
@@ -1169,6 +1186,22 @@ pub fn in_view(ui: &AppWindow) {
     }
 }
 
+/// A phone's chat went off the screen, for the lists or the members, or came back: a video playing
+/// in it pauses, and goes on if this is what paused it. (Its row is still there, so `in_view` knows
+/// nothing of it.) A sound plays on.
+pub fn away(ui: &AppWindow, on: bool) {
+    let st = ui.global::<AppState>();
+    let pause = if on {
+        st.get_show_player() && st.get_player_inline() && !st.get_player_audio_only() && !st.get_player_paused()
+    } else {
+        AWAY.get()
+    };
+    AWAY.set(on && pause);
+    if pause {
+        with_player(|a, h, _| _ = h.set(a, "pause", if on { "yes" } else { "no" }));
+    }
+}
+
 /// A chat opened (`key`: which): a video playing in another one's timeline stops with it.
 pub fn chat_changed(ui: &AppWindow, key: &str) {
     thread_local! {
@@ -1183,22 +1216,6 @@ pub fn chat_changed(ui: &AppWindow, key: &str) {
     let st = ui.global::<AppState>();
     if changed && st.get_show_player() && st.get_player_inline() && !st.get_player_fullscreen() {
         close(ui);
-    }
-}
-
-/// A phone's chat went off the screen, for the lists or the members, or came back: a video playing
-/// in it pauses, and goes on if this is what paused it. (Its row is still there, so `in_view` knows
-/// nothing of it.) A sound plays on.
-pub fn away(ui: &AppWindow, on: bool) {
-    let st = ui.global::<AppState>();
-    let pause = if on {
-        st.get_show_player() && st.get_player_inline() && !st.get_player_audio_only() && !st.get_player_paused()
-    } else {
-        AWAY.get()
-    };
-    AWAY.set(on && pause);
-    if pause {
-        with_player(|a, h, _| _ = h.set(a, "pause", if on { "yes" } else { "no" }));
     }
 }
 
@@ -1271,6 +1288,11 @@ fn start_with(ui: &AppWindow, src: Source) -> bool {
     h.opt(a, "vo", "libmpv");
     h.opt(a, "terminal", "no");
     h.opt(a, "input-default-bindings", "yes");
+    if cfg!(target_os = "android") {
+        // a picture drawn in its own size (`drawn_scale`) needs no scaler, and without mpv's extra
+        // care for rounding its colours are made 30 times as fast
+        h.opt(a, "sws-fast", "yes");
+    }
     if unsafe { (a.initialize)(h.0) } < 0 {
         unsafe { (a.terminate_destroy)(h.0) };
         return false;
@@ -1655,6 +1677,7 @@ pub fn close(ui: &AppWindow) {
     st.set_show_player(false);
     st.set_player_float(false);
     UNSEEN.set(Some(0));
+    AWAY.set(false);
     st.set_player_frame(Image::default());
     st.set_player_has_frame(false);
     if st.get_player_fullscreen() {
@@ -1677,7 +1700,6 @@ pub fn close(ui: &AppWindow) {
             let _ = r.join();
         }
         h.cmd(a, &["quit"]);
-    AWAY.set(false);
         for t in threads {
             let _ = t.join();
         }
@@ -1848,7 +1870,7 @@ fn set_mode(ui: &AppWindow, mode: i32) {
     }
 }
 
-/// The view's size in physical pixels: frames are drawn at it (at most the video's size).
+/// The view's size in physical pixels: frames are drawn for it (`drawn_scale`).
 pub fn set_area(w: f32, h: f32) {
     let st_ui = crate::ui();
     let st = st_ui.global::<AppState>();
@@ -2046,6 +2068,17 @@ mod tests {
         assert_eq!(mpv_key("\u{f705}", false).as_deref(), Some("F2"));
         assert_eq!(mpv_key("ab", false), None);
         assert_eq!(mpv_key("\u{1b}", false), None);
+    }
+
+    #[test]
+    fn a_phone_draws_a_video_in_its_own_size() {
+        let phone = |v, a| drawn_scale(v, a, true);
+        // the whole screen, and a little less than 1080 lines of it
+        assert_eq!((phone((1280, 720), (2340, 1080)), phone((1920, 1080), (2260, 1036))), (1.0, 1.0));
+        // in the chat; a 4K one
+        assert_eq!((phone((1920, 1080), (960, 540)), phone((3840, 2160), (3840, 2160))), (0.5, 0.5));
+        // elsewhere: as large as it's shown, up to 1440p
+        assert_eq!((drawn_scale((1280, 720), (1920, 1080), false), drawn_scale((1280, 720), (3840, 2160), false)), (1.5, 2.0));
     }
 
     #[test]
