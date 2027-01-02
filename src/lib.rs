@@ -4299,7 +4299,7 @@ fn fresh_from(ui: &AppWindow, i: usize) {
 fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
     // grouping with the previous message
     if let Some(last) = app.messages.row_data(app.messages.row_count().wrapping_sub(1)) {
-        m.grouped = !last.system && last.author == m.author && m.reply_author.is_empty();
+        m.grouped = mock::goes_on(&last, &m);
     }
     let mut one = [m];
     app.fill_images(&mut one);

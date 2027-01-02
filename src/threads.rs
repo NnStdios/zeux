@@ -101,9 +101,7 @@ fn show(app: &mut App, ui: &AppWindow, root: Message) {
         let mut v = vec![first];
         v.extend(demo_replies(&root));
         for i in 1..v.len() {
-            let (a, b) = (&v[i - 1], &v[i]);
-            let grouped = !a.system && a.author == b.author && b.reply_author.is_empty();
-            v[i].grouped = grouped;
+            v[i].grouped = crate::mock::goes_on(&v[i - 1], &v[i]);
         }
         s.set_loading(false);
         set_messages(app, ui, v);

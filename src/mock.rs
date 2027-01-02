@@ -189,12 +189,18 @@ pub fn bot(mut m: Message) -> Message {
     m
 }
 
+/// So long after somebody's last message, their next one has its own name and time again (min).
+const APART: i32 = 7;
+
+/// `b`, right after `a`, goes on under its name: the same author, soon after, no answer.
+pub fn goes_on(a: &Message, b: &Message) -> bool {
+    !b.system && !a.system && a.author == b.author && b.day_divider.is_empty() && b.reply_author.is_empty() && b.sent_min.saturating_sub(a.sent_min) < APART
+}
+
 /// Groups consecutive messages from the same author.
 pub fn group(mut v: Vec<Message>) -> Vec<Message> {
     for i in 1..v.len() {
-        let (a, b) = (&v[i - 1], &v[i]);
-        let g = !b.system && !a.system && a.author == b.author && b.day_divider.is_empty() && b.reply_author.is_empty();
-        v[i].grouped = g;
+        v[i].grouped = goes_on(&v[i - 1], &v[i]);
     }
     v
 }
@@ -1031,5 +1037,17 @@ pub fn room_settings(name: &str, topic: &str, space: bool) -> zeux_core::RoomSet
         listed: Some(false),
         indexed: true,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_message_has_its_time_again() {
+        let at = |id: &str, author: &str, min: i32| Message { id: id.into(), author: author.into(), sent_min: min, ..Default::default() };
+        let v = group(vec![at("1", "ana", 100), at("2", "ana", 106), at("3", "ana", 113), at("4", "ana", 113), at("5", "bo", 114)]);
+        assert_eq!(v.iter().map(|m| m.grouped).collect::<Vec<_>>(), [false, true, false, true, false]);
     }
 }
