@@ -1508,7 +1508,7 @@ fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)
 }
 
 /// Runs `f` once the current callback is done: for AppState callbacks that would re-enter `with_app`.
-fn later(f: impl FnOnce(&AppState) + 'static) {
+pub(crate) fn later(f: impl FnOnce(&AppState) + 'static) {
     Timer::single_shot(Duration::ZERO, move || f(&st(&ui())));
 }
 

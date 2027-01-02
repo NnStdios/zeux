@@ -482,6 +482,36 @@ fn reacted(app: &mut App, ui: &AppWindow, key: &str) {
     show_reactions(app, &st(ui));
 }
 
+/// Your reaction on message `mi` put there, or taken back (the toolbar, the picker, the menu).
+pub(crate) fn quick_react(app: &mut App, ui: &AppWindow, mi: i32, emoji: SharedString) {
+    if mi == NOTICE_REACT {
+        if let Some(p) = notify::picked() {
+            notice_react(app, ui, &p, &emoji);
+        }
+        return;
+    }
+    // already yours: the toolbar and the picker take it back, like clicking its chip
+    let mine = app.messages.row_data(mi as usize).is_some_and(|m| m.reactions.iter().any(|r| r.emoji == emoji && r.mine));
+    if !mine {
+        reacted(app, ui, &emoji);
+    }
+    if backend::react(app, mi as usize, &emoji) {
+        return;
+    }
+    let Some(mut m) = app.messages.row_data(mi as usize) else { return };
+    let mut rs: Vec<Reaction> = m.reactions.iter().collect();
+    if let Some(r) = rs.iter_mut().find(|r| r.emoji == emoji) {
+        if !r.mine {
+            r.mine = true;
+            r.count += 1;
+        }
+    } else {
+        rs.push(Reaction { emoji, pic: "".into(), count: 1, mine: true, who: "".into() });
+    }
+    m.reactions = model(rs);
+    store_message(app, mi as usize, m);
+}
+
 // ------------------------------------------------------------------ helpers
 fn bump_scroll() {
     for ms in [10u64, 60, 180] {
@@ -3420,36 +3450,7 @@ fn wire_callbacks(win: &AppWindow) {
             store_message(app, mi as usize, m);
         })
     });
-    s.on_quick_react(|mi, emoji| {
-        with_app(|app, ui| {
-            if mi == NOTICE_REACT {
-                if let Some(p) = notify::picked() {
-                    notice_react(app, ui, &p, &emoji);
-                }
-                return;
-            }
-            // already yours: the toolbar and the picker take it back, like clicking its chip
-            let mine = app.messages.row_data(mi as usize).is_some_and(|m| m.reactions.iter().any(|r| r.emoji == emoji && r.mine));
-            if !mine {
-                reacted(app, ui, &emoji);
-            }
-            if backend::react(app, mi as usize, &emoji) {
-                return;
-            }
-            let Some(mut m) = app.messages.row_data(mi as usize) else { return };
-            let mut rs: Vec<Reaction> = m.reactions.iter().collect();
-            if let Some(r) = rs.iter_mut().find(|r| r.emoji == emoji) {
-                if !r.mine {
-                    r.mine = true;
-                    r.count += 1;
-                }
-            } else {
-                rs.push(Reaction { emoji, pic: "".into(), count: 1, mine: true, who: "".into() });
-            }
-            m.reactions = model(rs);
-            store_message(app, mi as usize, m);
-        })
-    });
+    s.on_quick_react(|mi, emoji| with_app(|app, ui| quick_react(app, ui, mi, emoji)));
     s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
     s.on_edit_message(|mi| with_app(|app, ui| start_edit(app, ui, mi.max(0) as usize)));
     s.on_open_pins(|x, y| with_app(|app, ui| backend::open_pins(app, ui, x, y)));

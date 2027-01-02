@@ -1093,9 +1093,10 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             crate::backdrop::request(ui);
         }
         "settings" => open_settings(ui, 1),
-        "vw:copy" => s.invoke_copy_image(),
-        "vw:save" => s.invoke_save_image(),
-        "vw:link" => s.invoke_copy_viewer_link(),
+        // (these take the app themselves: once this has let go of it)
+        "vw:copy" => features::later(|s| s.invoke_copy_image()),
+        "vw:save" => features::later(|s| s.invoke_save_image()),
+        "vw:link" => features::later(|s| s.invoke_copy_viewer_link()),
         "vw:fit" | "vw:actual" | "vw:turn-right" | "vw:turn-left" => {
             s.set_viewer_cmd(id[3..].into());
             s.set_viewer_cmd_tick(s.get_viewer_cmd_tick() + 1);
@@ -1191,6 +1192,18 @@ fn quoted(text: &str, draft: &str) -> (String, usize) {
 }
 
 #[cfg(test)]
+mod lock_tests {
+    // a picked line has the app in hand, and most of AppState's callbacks take it: called from
+    // here and now that is a crash ("RefCell already borrowed"), as a reaction in the menu was
+    #[test]
+    fn no_callback_while_the_app_is_taken() {
+        let call = concat!(".invoke", "_");
+        let bad: Vec<&str> = include_str!("menus.rs").lines().filter(|l| l.contains(call) && !l.contains("later(")).collect();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+}
+
+#[cfg(test)]
 mod quote_tests {
     #[test]
     fn a_quote_goes_on_top() {
@@ -1204,7 +1217,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     let mi = OPEN_MSG.with(|o| o.get());
     let Some(m) = app.messages.row_data(mi) else { return };
     match what {
-        _ if what.starts_with("react-with:") => s.invoke_quick_react(mi as i32, what[11..].into()),
+        _ if what.starts_with("react-with:") => crate::quick_react(app, ui, mi as i32, what[11..].into()),
         "reply" => crate::reply_to(app, ui, mi),
         "quote" => {
             let (text, caret) = quoted(&m.text, &s.get_draft());
